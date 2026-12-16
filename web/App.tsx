@@ -8376,8 +8376,8 @@ export function App() {
             />
             {query ? (
               <IconButton
-                size="xs"
-                className="search-clear"
+                size="sm"
+                className="close-x search-clear"
                 label={tr("Clear search")}
                 tip={tr("Clear search · esc")}
                 onClick={() => {
