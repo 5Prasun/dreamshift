@@ -311,7 +311,7 @@ class MainActivity : ComponentActivity() {
                 val hiddenSections by SideHide.hidden.collectAsState()
                 val showInbox = personal.inboxOn && pairing?.isDemo == false
                 LaunchedEffect(showInbox, tab) { if (!showInbox && tab == Store.Tab.INBOX) store.setTab(Store.Tab.TASKS) }
-                val showBotsTab = botsOn && SideHide.isShown(hiddenSections, SideRow.BOTS)
+                val showBotsTab = botsOn
                 val showTodosTab = SideHide.isShown(hiddenSections, SideRow.TODOS)
                 val showLaterTile = SideHide.isShown(hiddenSections, SideRow.LATER)
                 val showScheduledTile = SideHide.isShown(hiddenSections, SideRow.SCHEDULED)

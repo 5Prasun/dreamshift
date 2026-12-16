@@ -147,7 +147,7 @@ import { LaterPage, SCHEDULED_ACT, ScheduledPage, type ScheduledAct } from "./Ta
 import { SidePane } from "./Side.tsx";
 import { clampShare, openTodoCount, readSide } from "./side.ts";
 import { WORK_EVENT, type WorkEvent, type WorkTab } from "./WorkList.tsx";
-import { BotSettings, BotsSide, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
+import { BotSettings, BotTiles, companiesOf, unitsOf, TEMPLATES, type BotTemplate } from "./Bots.tsx";
 import { archivedBots, botsBehind } from "./botlist.ts";
 import type { BuildExtra } from "./HireBot.tsx";
 import { Badge, Button, CloseX, Count, Dot, Empty, Highlight, IconButton, Notice, SearchEmpty, SearchField, Segmented, Select, SetRowsSkeleton, SidebarRow, StatusMark, Kbd } from "./ui.tsx";
@@ -1227,7 +1227,8 @@ export function App() {
   // task's chat with a back chevron. `phoneChat`: the chat (or New task) is the page on screen.
   const phone = useMedia(PHONE_QUERY);
   const [phoneChat, setPhoneChat] = useState(() => openedTaskUrl.current);
-  const [phoneTab, setPhoneTab] = useState<"tasks" | "todos" | "bots">("tasks");
+  const [selectedPhoneTab, setPhoneTab] = useState<"tasks" | "todos" | "bots">("tasks");
+  const phoneTab = selectedPhoneTab === "bots" && !srvCaps.bots ? "tasks" : selectedPhoneTab;
   const [sideMode, setSideModeState] = useState<"chats" | "bots">(() => {
     try {
       return localStorage.getItem("side-mode") === "bots" ? "bots" : "chats";
@@ -3284,7 +3285,8 @@ export function App() {
     [tasks, botPool, mp, who],
   );
   const botsNeedCount = activeBotTasks.filter((t) => needsYou(t)).length;
-  const botsMode = phone ? phoneTab === "bots" : sideMode === "bots";
+  // Bots off for the person (Settings › Chats › Show Bots, or the server's flag): the lists are chats only.
+  const botsMode = botsShown && (phone ? phoneTab === "bots" : sideMode === "bots");
   // The logo: the New task view (also closes any page).
   const goHome = () => {
     go({ page: "home" });
@@ -8539,22 +8541,6 @@ export function App() {
             listen={(!todosPage || (phone && phoneTab === "todos")) && !sideSplit}
           />}
         </div>
-        {false && !phone && botsShown && sideShown("bots") && (
-          <BotsSide
-            bots={myBots}
-            selected={selected}
-            board={botsBoard && !creating}
-            onBoard={showBoard}
-            onOpen={openBot}
-            onHire={() => setHire({})}
-            needMe={(b) => {
-              if (!(b.needsYou || b.stuck)) return false;
-              const t = tasks.find((x) => x.id === b.id);
-              const me = myId();
-              return !mp || !t || !me || needsPerson(t, me);
-            }}
-          />
-        )}
         {!phone && (
           <div className="seg-row">
             <Segmented
@@ -8575,20 +8561,22 @@ export function App() {
                     </>
                   ),
                 },
-                {
-                  value: "bots" as const,
-                  tip: `${tr("Bots")} · G B`,
-                  onPointerEnter: followBotPointer,
-                  onPointerMove: followBotPointer,
-                  onPointerLeave: stopBotPointer,
-                  onPointerCancel: stopBotPointer,
-                  label: (
-                    <>
-                      <BotFace face="g:smile" size={19} rowHover />
-                      {tr("Bots")}
-                    </>
-                  ),
-                },
+                ...(botsShown
+                  ? [{
+                      value: "bots" as const,
+                      tip: `${tr("Bots")} · G B`,
+                      onPointerEnter: followBotPointer,
+                      onPointerMove: followBotPointer,
+                      onPointerLeave: stopBotPointer,
+                      onPointerCancel: stopBotPointer,
+                      label: (
+                        <>
+                          <BotFace face="g:smile" size={19} rowHover />
+                          {tr("Bots")}
+                        </>
+                      ),
+                    }]
+                  : []),
               ]}
             />
             {botsMode ? <SideSort sidebar={{ ...sidebarSort, sort: botSort }} onChange={(x) => setBotSort(x.sort)} who={who} onWho={setWho} showWho={mp && !onlyMine} bots /> : <SideSort sidebar={sidebarSort} onChange={saveSidebar} who={who} onWho={setWho} showWho={mp && !onlyMine} />}
@@ -9094,21 +9082,23 @@ export function App() {
               </span>
               {tr("Chats")}
             </button>
-            <button
-              type="button"
-              className={phoneTab === "bots" ? "on" : ""}
-              onClick={() => setPhoneTab("bots")}
-              onPointerEnter={followBotPointer}
-              onPointerMove={followBotPointer}
-              onPointerLeave={stopBotPointer}
-              onPointerCancel={stopBotPointer}
-            >
-              <span className="pt-icon">
-                <BotFace face="g:smile" size={19} rowHover />
-                {loaded && botsNeedCount > 0 && <span className="pt-badge">{botsNeedCount}</span>}
-              </span>
-              {tr("Bots")}
-            </button>
+            {botsShown && (
+              <button
+                type="button"
+                className={phoneTab === "bots" ? "on" : ""}
+                onClick={() => setPhoneTab("bots")}
+                onPointerEnter={followBotPointer}
+                onPointerMove={followBotPointer}
+                onPointerLeave={stopBotPointer}
+                onPointerCancel={stopBotPointer}
+              >
+                <span className="pt-icon">
+                  <BotFace face="g:smile" size={19} rowHover />
+                  {loaded && botsNeedCount > 0 && <span className="pt-badge">{botsNeedCount}</span>}
+                </span>
+                {tr("Bots")}
+              </button>
+            )}
             <button type="button" className="pt-new" onClick={() => setCreating(true)} aria-label={tr("New chat")}>
               <span><I.plus /></span>
             </button>
