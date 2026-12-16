@@ -5,14 +5,15 @@
 // - BotTiles: channel activity for the inbox and messenger.
 // - HireBot.tsx (⇧N): Hire a Bot, from a blank Bot or a template. BotSettings (⇧G on a Bot): name, face, job, budget, level and people.
 import { expression } from "./botface.ts";
-import { Fragment, useEffect, useState, type ReactNode, type ComponentProps } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import { inOverlay } from "./typing.ts";
 import { t, useT, whenAt } from "./i18n.ts";
 import { api, type BotStats, type Task } from "./api.ts";
 import { record } from "./undo.ts";
 import { I } from "./icons.tsx";
 import { Avatar } from "./Team.tsx";
-import { Badge, Button, Card, Chip, Count, Dot, IconButton, InfoTip, Select, SidebarRow } from "./ui.tsx";
+import { Badge, Button, Card, Chip, Count, Dot, Highlight, IconButton, InfoTip, SearchEmpty, SearchField, Select, SidebarRow } from "./ui.tsx";
+import { matches, terms } from "./search.ts";
 import { Input } from "./components/ui/input.tsx";
 import { Textarea } from "./components/ui/textarea.tsx";
 import { Label } from "./components/ui/label.tsx";
@@ -248,12 +249,13 @@ export function BotsSide({ bots: all, selected, board, onBoard, onOpen, onHire, 
 
 /** The personal assistant on All Bots: a row like every Bot's. A click opens its chat (it is a Bot whose chat is
  *  also in WhatsApp); the gear opens WhatsApp's settings (⇧H). */
-function AssistantCard({ b, onOpen, onSettings }: { b: BotStats; onOpen: () => void; onSettings: () => void }) {
+function AssistantCard({ b, onOpen, onSettings, query }: { b: BotStats; onOpen: () => void; onSettings: () => void; query: string }) {
   const tr = useT();
   const wa = b.wa;
   return (
     <BotLine
       b={b}
+      query={query}
       sub={tr("In WhatsApp · {state}", { state: wa?.linked ? (wa.state === "connected" ? tr("connected") : wa.state) : tr("not linked") })}
       pill={b.stuck ? <Badge tone="bad" className="bot-pill">{tr("Not linked")}</Badge> : b.working ? <Badge tone="ok" className="bot-pill">{tr("Working")}</Badge> : null}
       gear={tr("WhatsApp settings · ⇧H")}
@@ -265,12 +267,13 @@ function AssistantCard({ b, onOpen, onSettings }: { b: BotStats; onOpen: () => v
 
 /** The Inbox manager on All Bots (server/inboxmanager.ts): a click opens its chat (its rounds' reasoning), the gear
  *  Inbox › Channels and style, where it is turned on and off. */
-function ManagerCard({ b, onOpen, onSettings }: { b: BotStats; onOpen: () => void; onSettings: () => void }) {
+function ManagerCard({ b, onOpen, onSettings, query }: { b: BotStats; onOpen: () => void; onSettings: () => void; query: string }) {
   const tr = useT();
   const ib = b.ib;
   return (
     <BotLine
       b={b}
+      query={query}
       sub={tr("In your Inbox · {n} waiting", { n: ib?.waiting ?? 0 })}
       pill={b.stuck ? <Badge tone="bad" className="bot-pill">{tr("Stuck")}</Badge> : b.working ? <Badge tone="ok" className="bot-pill">{tr("Working")}</Badge> : null}
       gear={tr("Inbox › Channels and style")}
@@ -281,13 +284,13 @@ function ManagerCard({ b, onOpen, onSettings }: { b: BotStats; onOpen: () => voi
 }
 
 /** Each Bot has one chat button and one settings button. */
-function BotLine({ b, sub, pill, gear, onOpen, onSettings }: { b: BotStats; sub?: string; pill: ReactNode; gear: string; onOpen: () => void; onSettings: () => void }) {
+function BotLine({ b, sub, pill, gear, onOpen, onSettings, query }: { b: BotStats; sub?: string; pill: ReactNode; gear: string; onOpen: () => void; onSettings: () => void; query: string }) {
   return (
     <div className={`bot-line${b.needsYou ? " needs" : ""}`}>
       <Button variant="ghost" className="bot-line-open" onClick={onOpen}>
         <span className="bot-face"><BotFace state={expression(b)} face={b.bot.face} /></span>
         <span className="bot-line-name">
-          <b>{b.bot.name}</b>
+          <b><Highlight text={b.bot.name} query={query} /></b>
           {sub && <span className="bot-sub">{sub}</span>}
         </span>
         {pill}
@@ -307,14 +310,19 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
   const bots = all.filter((b) => !b.channel);
   const pa = all.find((b) => b.channel === "whatsapp");
   const im = all.find((b) => b.channel === "inbox");
+  const search = useRef<HTMLInputElement>(null);
+  const [botQuery, setBotQuery] = useState("");
+  const searching = terms(botQuery).length > 0;
+  const showAssistant = pa && matches([pa.bot.name, pa.bot.job, pa.bot.metric?.text, "WhatsApp"], botQuery);
+  const showManager = im && matches([im.bot.name, im.bot.job, im.bot.metric?.text, tr("Inbox")], botQuery);
   // Taskdesk's fixed Bots (the assistant, the Inbox manager) lead the Personal group.
-  const fixed = (pa || im) && (
+  const fixed = (showAssistant || showManager) && (
     <>
-      {pa && <AssistantCard b={pa} onOpen={() => onOpen(pa.id)} onSettings={onAssistant} />}
-      {im && <ManagerCard b={im} onOpen={() => onOpen(im.id)} onSettings={() => onManager?.()} />}
+      {showAssistant && <AssistantCard b={pa} onOpen={() => onOpen(pa.id)} onSettings={onAssistant} query={botQuery} />}
+      {showManager && <ManagerCard b={im} onOpen={() => onOpen(im.id)} onSettings={() => onManager?.()} query={botQuery} />}
     </>
   );
-  const fixedCount = (pa ? 1 : 0) + (im ? 1 : 0);
+  const fixedCount = Number(!!showAssistant) + Number(!!showManager);
   const spent = bots.reduce((n, b) => n + b.spent, 0);
   const budget = bots.reduce((n, b) => n + b.budget, 0);
   const shipped = bots.reduce((n, b) => n + b.shipped, 0);
@@ -322,6 +330,7 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
     <BotLine
       key={b.id}
       b={b}
+      query={botQuery}
       pill={b.stuck ? <Badge tone="bad" className="bot-pill">{tr("Stuck")}</Badge> : b.needsYou ? <Badge tone="now" className="bot-pill">{tr("Needs you")}</Badge> : b.working ? <Badge tone="ok" className="bot-pill">{tr("Working")}</Badge> : null}
       gear={tr("Settings of {name}", { name: b.bot.name })}
       onOpen={() => onOpen(b.id)}
@@ -329,17 +338,15 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
     />
   );
   const [groupShut, toggleGroup] = useGroupFold("bots:gfold:");
-  const [botQuery, setBotQuery] = useState("");
   const [botGroup, setBotGroup] = useState<string>("all");
   const [botState, setBotState] = useState<"all" | "needs" | "working">("all");
   const allCompanies = companiesOf(bots);
   const allPersonal = bots.filter((b) => isPersonal(b.bot.company));
   const groupOptions: string[] = [
-    ...(fixed || allPersonal.length ? ["Personal"] : []),
+    ...(pa || im || allPersonal.length ? ["Personal"] : []),
     ...allCompanies,
     ...(bots.some((b) => !b.bot.company?.trim()) ? ["Other"] : []),
   ];
-  const q = botQuery.trim().toLowerCase();
   const matchBot = (b: BotStats) => {
     if (botState === "needs" && !(b.needsYou || b.stuck)) return false;
     if (botState === "working" && !b.working) return false;
@@ -347,10 +354,7 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
       const g = isPersonal(b.bot.company) ? "Personal" : b.bot.company?.trim() || "Other";
       if (g !== botGroup) return false;
     }
-    if (q) {
-      const hay = [b.bot.name, b.bot.job, b.bot.company, b.bot.unit, b.bot.metric?.text].filter(Boolean).join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (searching && !matches([b.bot.name, b.bot.job, b.bot.company, b.bot.unit, b.bot.metric?.text], botQuery)) return false;
     return true;
   };
   const shownBots = bots.filter(matchBot);
@@ -360,14 +364,11 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
       const g = isPersonal(t.bot?.company) ? "Personal" : t.bot?.company?.trim() || "Other";
       if (g !== botGroup) return false;
     }
-    if (q) {
-      const hay = [t.bot?.name, t.bot?.job, t.bot?.company, t.bot?.unit, t.title].filter(Boolean).join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (searching && !matches([t.bot?.name, t.bot?.job, t.bot?.company, t.bot?.unit, t.title], botQuery)) return false;
     return true;
   });
-  const showFixed = !!fixed && botState === "all" && (botGroup === "all" || botGroup === "Personal") && (!q || "personal assistant whatsapp inbox manager".includes(q));
-  const filtered = !!q || botGroup !== "all" || botState !== "all";
+  const showFixed = !!fixed && botState === "all" && (botGroup === "all" || botGroup === "Personal");
+  const filtered = searching || botGroup !== "all" || botState !== "all";
   // Grouped by company (bot.company) when any Bot has one: companies A-Z, then the rest; the assistant in "Personal".
   const companies = companiesOf(shownBots);
   const personal = shownBots.filter((b) => isPersonal(b.bot.company));
@@ -396,22 +397,15 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
       </header>
       {(bots.length > 0 || archived.length > 0) && (
         <div className="bots-filter-bar">
-          <div className={`bots-filter-search${botQuery ? " on" : ""}`}>
-            <I.search />
-            <Input
-              bare
-              value={botQuery}
-              onChange={(e) => setBotQuery(e.target.value)}
-              placeholder={tr("Filter Bots…")}
-              aria-label={tr("Filter Bots")}
-              spellCheck={false}
-            />
-            {botQuery && (
-              <IconButton size="sm" className="close-x bots-filter-clear" label={tr("Clear filter")} onClick={() => setBotQuery("")}>
-                <I.close />
-              </IconButton>
-            )}
-          </div>
+          <SearchField
+            ref={search}
+            size="sm"
+            className="bots-filter-search"
+            value={botQuery}
+            onChange={setBotQuery}
+            placeholder={tr("Search Bots")}
+            shortcut="/"
+          />
           <div className="bots-filter-chips" role="group" aria-label={tr("Filter Bots")}>
             {groupOptions.length > 1 && (
               <>
@@ -464,12 +458,16 @@ export function BotsBoard({ bots: all, archived = [], now, onOpen, onHire, onSet
           <Button size="sm" onClick={() => onHire()} tip={tr("Hire a Bot · ⇧N")}>{tr("All templates, or describe your own")}</Button>
         </>
       ) : groups.length === 0 && shownArchived.length === 0 && filtered ? (
-        <div className="bots-filter-empty">
-          <span>{tr("No Bots match this filter.")}</span>
-          <Button size="sm" variant="ghost" onClick={() => { setBotQuery(""); setBotGroup("all"); setBotState("all"); }}>
-            {tr("Clear filter")}
-          </Button>
-        </div>
+        searching && botGroup === "all" && botState === "all" ? (
+          <SearchEmpty things={tr("Bots")} query={botQuery} onClear={() => { setBotQuery(""); search.current?.focus(); }} />
+        ) : (
+          <div className="bots-filter-empty">
+            <span>{tr("No Bots match this filter.")}</span>
+            <Button size="sm" variant="ghost" onClick={() => { setBotQuery(""); setBotGroup("all"); setBotState("all"); }}>
+              {tr("Clear filter")}
+            </Button>
+          </div>
+        )
       ) : (
         <>
           {groups.map((g) => (

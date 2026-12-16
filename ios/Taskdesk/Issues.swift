@@ -36,10 +36,7 @@ enum IssueRules {
 
     /// Search: every word in the key, the title, the notes or a label (web/issues.ts matches).
     static func matches(_ i: Issue, _ q: String) -> Bool {
-        let words = q.lowercased().split(whereSeparator: \.isWhitespace)
-        if words.isEmpty { return true }
-        let hay = "\(i.key) \(i.text) \(i.notes ?? "") \(i.labels.joined(separator: " "))".lowercased()
-        return words.allSatisfy { hay.contains($0) }
+        SearchMatch.matches([i.text, i.key, i.notes] + i.labels.map { Optional($0) }, q)
     }
 
     /// The board's lanes (web/issues.ts LANES): Todo, I do it, Done. To-dos are things people do: no agents' lane.
@@ -533,6 +530,8 @@ struct IssuesView: View {
     @State private var draftGroup: String?
     @State private var showDone = false
     @State private var showOlder = false
+    private var searching: Bool { !SearchMatch.terms(query).isEmpty }
+    private var doneExpanded: Bool { showDone || searching }
     /// How long done ones show (Settings › To-dos › Show done ones; 14 days before the settings are read).
     private var doneWindow: (id: String, ms: Double, name: String, only: String) { IssueRules.doneWindow(store.personal?.doneWindow) }
     /// Ticked in the simple list a moment ago: struck through in their place for 3 s, then down to Done (web/Issues.tsx
@@ -560,10 +559,9 @@ struct IssuesView: View {
         let (who, team, simple) = (who, team, simple)
         return l.issues.filter { i in IssueRules.shown(i, who: who, me: l.me, team: team, simple: simple) && IssueRules.matches(i, query) }
     }
-    /// The group chips: under Mine with several people only the groups with a to-do of mine on screen, Done counted while
-    /// it shows (web/Issues.tsx `tabs`); else every group.
+    /// Keep the group chips independent of the query so search stays within the selected group.
     private var chipGroups: [IssueGroup] {
-        let ids = IssueRules.mineGroupIds(scoped, who: who, me: me, team: team, simple: simple, windowMs: !simple && showOlder ? .infinity : doneWindow.ms)
+        let ids = IssueRules.mineGroupIds(store.issueList?.issues ?? [], who: who, me: me, team: team, simple: simple, windowMs: !simple && showOlder ? .infinity : doneWindow.ms)
         return store.issueGroups.filter { ids?.contains($0.id) ?? true }
     }
     private var hasUngrouped: Bool {
@@ -634,7 +632,7 @@ struct IssuesView: View {
         .scrollContentBackground(.hidden)
         .background(Palette.bg)
         .listRowSpacing(8)
-        .resettableSearchable(text: $query, prompt: tr("Search to-dos"))
+        .pinnedSearch($query, prompt: tr("Search to-dos"))
         .refreshable { await store.refresh() }
         .navigationTitle(tr("To-dos"))
         .onChange(of: [board ? "board" : "list", groupBy.rawValue], initial: true) { _, _ in
@@ -807,6 +805,18 @@ struct IssuesView: View {
         }
     }
 
+    /// What an empty list says: nothing to do, or nothing matches the search (SearchEmptyView, docs/search.md).
+    @ViewBuilder private var nothingShown: some View {
+        if !searching {
+            Text(tr("Nothing to do."))
+                .font(.subheadline).foregroundStyle(Palette.inkMuted)
+                .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 24)
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        } else {
+            SearchEmptyView(query: query, things: tr("to-dos")) { query = "" }
+        }
+    }
+
     private func heading(_ col: Column) -> some View {
         HStack(spacing: 8) {
             Button {
@@ -923,7 +933,7 @@ struct IssuesView: View {
                 .accessibilityValue(IssueRules.name(i.status))
             }
             Button { editing = i } label: {
-                IssueRow(issue: i, store: store, hidden: hidden).equatable()
+                IssueRow(issue: i, store: store, query: query, hidden: hidden).equatable()
                     .padding(.leading, hidden.contains("status") ? 12 : 0)
                     .padding(.trailing, 12)
                     .padding(.vertical, 10)
@@ -992,26 +1002,28 @@ struct IssuesView: View {
         }
         if !done.isEmpty {
             Section {
-                if showDone { ForEach(done) { simpleRow($0, others: others) } }
+                if doneExpanded { ForEach(done) { simpleRow($0, others: others) } }
             } header: {
-                Button { withAnimation(.snappy) { showDone.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Text(tr("Done")).foregroundStyle(Palette.ink)
-                        Text("\(done.count)").foregroundStyle(Palette.inkFaint)
+                let head = HStack(spacing: 6) {
+                    Text(tr("Done")).foregroundStyle(Palette.ink)
+                    Text("\(done.count)").foregroundStyle(Palette.inkFaint)
+                    if !searching {
                         Image(systemName: showDone ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Palette.inkFaint)
                     }
-                    .font(.footnote.weight(.semibold))
                 }
-                .buttonStyle(.plain)
+                .font(.footnote.weight(.semibold))
                 .textCase(nil)
-                .accessibilityLabel(showDone ? tr("Hide done to-dos") : tr("Show done to-dos"))
+                if searching {
+                    head
+                } else {
+                    Button { withAnimation(.snappy) { showDone.toggle() } } label: { head }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(showDone ? tr("Hide done to-dos") : tr("Show done to-dos"))
+                }
             }
         }
-        if secs.isEmpty {
-            Text(query.isEmpty ? tr("Nothing to do.") : tr("No to-do matches."))
-                .font(.subheadline).foregroundStyle(Palette.inkMuted)
-                .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 24)
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        if secs.isEmpty && (!searching || done.isEmpty) {
+            nothingShown
         }
     }
 
@@ -1031,7 +1043,7 @@ struct IssuesView: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(ticked ? tr("Mark as not done") : tr("Mark as done"))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(i.text).font(.body).foregroundStyle(ticked ? Palette.inkFaint : Palette.ink).strikethrough(ticked).multilineTextAlignment(.leading)
+                    Text(i.text, highlighting: query).font(.body).foregroundStyle(ticked ? Palette.inkFaint : Palette.ink).strikethrough(ticked).multilineTextAlignment(.leading)
                     let group = groupFilter == "all" ? store.issueGroup(i.group) : nil
                     let due = ticked ? nil : i.due.map { TodoRules.label($0) }
                     if group != nil || due != nil || others {
@@ -1111,14 +1123,17 @@ struct IssueRow: View, Equatable {
     let labels: [LabelDot]
     let groupName: String?
     let due: (text: String, tone: TodoRules.Tone)?
+    /// The page's search: its terms are marked in the title.
+    let query: String
     /// The working agent's Now line, decided when the row is made. The row does not observe the Store.
     let agentNow: String?
 
     let hidden: Set<String>
 
-    @MainActor init(issue: Issue, store: Store, hidden: Set<String> = []) {
+    @MainActor init(issue: Issue, store: Store, query: String = "", hidden: Set<String> = []) {
         self.hidden = hidden
         self.issue = issue
+        self.query = query
         assignee = (issue.assignee != nil || (store.issueList?.people.count ?? 0) > 1) ? store.assigneeName(issue.assignee) : nil
         labels = issue.labels.prefix(3).map { LabelDot(name: $0, color: store.labelColor($0)) }
         groupName = store.issueGroup(issue.group)?.name
@@ -1132,7 +1147,7 @@ struct IssueRow: View, Equatable {
 
     static func == (a: IssueRow, b: IssueRow) -> Bool {
         a.hidden == b.hidden && a.issue == b.issue && a.assignee == b.assignee && a.labels == b.labels && a.groupName == b.groupName
-            && a.due?.text == b.due?.text && a.due?.tone == b.due?.tone && a.agentNow == b.agentNow
+            && a.due?.text == b.due?.text && a.due?.tone == b.due?.tone && a.query == b.query && a.agentNow == b.agentNow
     }
 
     var body: some View {
@@ -1141,7 +1156,7 @@ struct IssueRow: View, Equatable {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if !hidden.contains("task") && (issue.agentTask != nil || issue.taskId != nil) { Image(systemName: "bubble.left").accessibilityLabel(tr("Chat")) }
-                    Text(issue.text).font(.body).foregroundStyle(closed ? Palette.inkFaint : Palette.ink).strikethrough(issue.status == "canceled").multilineTextAlignment(.leading)
+                    Text(issue.text, highlighting: query).font(.body).foregroundStyle(closed ? Palette.inkFaint : Palette.ink).strikethrough(issue.status == "canceled").multilineTextAlignment(.leading)
                 }
                 HStack(spacing: 8) {
                     // The priority only when one is set (the web's cards do the same); then Linear's key.
