@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Tool } from "./chatitems.ts";
 import { I } from "./icons.tsx";
 import { getLang, serverText, useT } from "./i18n.ts";
-import { Button, IconButton } from "./ui.tsx";
+import { Button, Dot, IconButton } from "./ui.tsx";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./components/ui/collapsible.tsx";
 import { argLineText, groupText, stepLabel, type GroupStep } from "./toolgroup.ts";
 import { isThinking, toolArgs, toolItem, type ToolIcon } from "./toolitem.ts";
@@ -100,18 +100,19 @@ export function ToolRow({ t, live = false, onOpenDiff }: { t: Tool; live?: boole
     <Collapsible open={open} onOpenChange={setOpen} disabled={!opens} className={`trow tstep ${failed ? "err" : ""}`}>
       <CollapsibleTrigger className="trow-line" title={text}>
         <span className="tstep-ico" aria-hidden>{icon}</span>
-        <span className={`trow-sum${running ? " td-shimmer-text" : ""}`}>{text}</span>
+        <span className="trow-sum">{text}</span>
+        {running && <Dot tone="ok" size="sm" label={tr("Running")} tip={tr("Running")} />}
         {t.kind === "tool" && <Diffstat added={t.added ?? 0} removed={t.removed ?? 0} />}
         {t.kind === "tool" && t.sub && <SubMeta sub={t.sub} />}
-        {failed && <span className="fail-dot" title={tr("A step failed")} />}
+        {failed && <Dot tone="bad" size="sm" label={tr("A step failed")} tip={tr("A step failed")} />}
       </CollapsibleTrigger>
-      <CollapsibleContent className="trow-detail">{open && <StepDetail t={t} onOpenDiff={onOpenDiff} />}</CollapsibleContent>
+      <CollapsibleContent className="trow-detail">{open && <StepDetail t={t} running={running} onOpenDiff={onOpenDiff} />}</CollapsibleContent>
     </Collapsible>
   );
 }
 
 /** An opened step: `key  value` lines, the command in a shell block, then the output; Copy gives the input as JSON. */
-function StepDetail({ t, onOpenDiff }: { t: Tool; onOpenDiff?: (path: string) => void }) {
+function StepDetail({ t, running, onOpenDiff }: { t: Tool; running: boolean; onOpenDiff?: (path: string) => void }) {
   const tr = useT();
   const exitCode = exitCodeOfStep(t);
   if (t.kind === "orchestrator") {
@@ -127,7 +128,9 @@ function StepDetail({ t, onOpenDiff }: { t: Tool; onOpenDiff?: (path: string) =>
       <>
         <pre className="tstep-cmd">{t.command}</pre>
         {exitCode !== null && exitCode !== 0 && <div className="tstep-exit">{tr("exit {code}", { code: exitCode })}</div>}
-        <pre className="out">{t.secret ? tr("(output hidden: secret)") : t.output || tr("(no output)")}</pre>
+        {running && !t.secret && !t.output
+          ? <div className="tstep-running td-shimmer-text">{tr("Running…")}</div>
+          : <pre className="out">{t.secret ? tr("(output hidden: secret)") : t.output || tr("(no output)")}</pre>}
       </>
     );
   }
@@ -169,12 +172,12 @@ function StepDetail({ t, onOpenDiff }: { t: Tool; onOpenDiff?: (path: string) =>
         </div>
       )}
       {a.raw && <pre>{a.raw}</pre>}
-      {t.result === undefined || (t.sub?.status === "running" && !t.result) ? <div className="tstep-running td-shimmer-text">{tr("Running…")}</div> : <pre className="out">{t.result || tr("(no output)")}</pre>}
+      {running && !t.result && !t.sub?.summary ? <div className="tstep-running td-shimmer-text">{tr("Running…")}</div> : <pre className="out">{t.result || tr("(no output)")}</pre>}
     </>
   );
 }
 
-/** A run of steps: one line from what they did; while live, the newest step's label shimmers instead. One step: that
+/** A run of steps: one line from what they did; while live, the newest step's label has a live dot. One step: that
  *  step itself. */
 export function ToolGroup({ tools, live, onOpenDiff }: { tools: Tool[]; live: boolean; onOpenDiff?: (path: string) => void }) {
   const tr = useT();
@@ -187,11 +190,12 @@ export function ToolGroup({ tools, live, onOpenDiff }: { tools: Tool[]; live: bo
   const working = live && runningOf(last);
   const text = working ? stepLabel(withItem(last), tr) : groupText(tools.map(groupStep), tr, getLang());
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={`tgroup ${open ? "open" : ""}`}>
+    <Collapsible open={open} onOpenChange={setOpen} className={`tgroup${open ? " open" : ""}${working ? " live" : ""}`}>
       <CollapsibleTrigger className="tgroup-line">
-        <span className={working ? "td-shimmer-text" : undefined}>{text}</span>
+        <span>{text}</span>
+        {working && <Dot tone="ok" size="sm" label={tr("Running")} tip={tr("Running")} />}
         <Diffstat added={added} removed={removed} />
-        {failed && <span className="fail-dot" title={tr("A step failed")} />}
+        {failed && <Dot tone="bad" size="sm" label={tr("A step failed")} tip={tr("A step failed")} />}
         <span className="chev">
           <I.chevron />
         </span>

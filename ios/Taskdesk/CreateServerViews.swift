@@ -555,9 +555,10 @@ struct SetupWizardView: View {
             } else if let w {
                 WatchView(watch: w, copied: Binding(get: { copied == "help" }, set: { copied = $0 ? "help" : "" }))
             } else if let m, creatingNow || m.step == "done" {
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    StatusMark(.working, size: .inline)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tr("Renting the server at {company}", ["company": m.providerName])).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).shimmer()
+                        Text(tr("Renting the server at {company}", ["company": m.providerName])).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                         if !m.busy.isEmpty { Text(m.busyShown).font(.footnote).foregroundStyle(Palette.inkMuted) }
                     }
                 }
@@ -568,9 +569,10 @@ struct SetupWizardView: View {
                     Button(tr("Try again")) { jump(.hostPlan, commit: true) }.font(.subheadline.weight(.semibold))
                 }
             } else {
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    StatusMark(.working, size: .inline)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(tr("Waiting for your server")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).shimmer()
+                        Text(tr("Waiting for your server")).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink)
                         Text(tr("It reports here a minute or two after it started.")).font(.footnote).foregroundStyle(Palette.inkMuted)
                     }
                 }
@@ -758,7 +760,7 @@ struct WatchView: View {
     @ViewBuilder private func icon(_ status: String) -> some View {
         switch status {
         case "done": StatusMark(.done, size: .inline)
-        case "running": ShimmerMark()
+        case "running": StatusMark(.working, size: .inline)
         case "failed": StatusMark(.failed, size: .inline)
         default: StatusMark(.todo, size: .inline)
         }

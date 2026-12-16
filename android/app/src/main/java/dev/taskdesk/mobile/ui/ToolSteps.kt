@@ -1,11 +1,6 @@
 package dev.taskdesk.mobile.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +44,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
@@ -87,14 +81,6 @@ private fun DiffStat(added: Int, removed: Int) {
     if (removed > 0) Text("−$removed", style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.danger)
 }
 
-/** The step the agent works on: its text pulses. */
-@Composable
-private fun Modifier.live(on: Boolean): Modifier {
-    if (!on) return this
-    val a by rememberInfiniteTransition(label = "tool-live").animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha")
-    return this.alpha(a)
-}
-
 /** A subagent's progress after its step's label; its time goes on each second while it runs. */
 @Composable
 private fun SubMeta(sub: StepSub) {
@@ -115,6 +101,7 @@ fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
     val p = LocalPalette.current
     var open by rememberSaveable(e.id) { mutableStateOf(false) }
     val failed = ToolGroups.failed(e)
+    val running = live && ToolGroups.running(e)
     // The server's label (web/stepnote.ts, "You ran: …"); an older server's command by who ran it and its label.
     val text = if (e.kind == "command" && e.labelKey == null) (if (e.where == "mac") tr("On the computer") else tr("You ran")) + ": " + ToolGroups.label(e) else ToolGroups.label(e)
     // An orchestrator note without a reason or text has nothing to open.
@@ -122,13 +109,14 @@ fun ToolStepRow(e: ChatEvent, live: Boolean = false) {
     Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth().then(if (opens) Modifier.clickable { open = !open } else Modifier), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(if (e.kind == "orchestrator") Glyphs.Repeat else toolIcon(if (e.kind == "command") "terminal" else e.icon), contentDescription = null, tint = if (failed) p.danger else p.inkFaint, modifier = Modifier.size(14.dp))
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = p.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).live(live && ToolGroups.running(e)))
+            Text(text, style = MaterialTheme.typography.bodyLarge, color = p.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (running) Dot(DotTone.ok, PartSize.sm, label = tr("Running"))
             DiffStat(e.added ?: 0, e.removed ?: 0)
             e.sub?.let { SubMeta(it) }
             if (failed) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
         }
         if (open && e.kind == "orchestrator") OrchestratorDetail(e, Modifier.padding(start = 20.dp))
-        else if (open) StepDetail(e, Modifier.padding(start = 20.dp))
+        else if (open) StepDetail(e, running, Modifier.padding(start = 20.dp))
     }
 }
 
@@ -163,7 +151,7 @@ private fun OrchestratorDetail(e: ChatEvent, modifier: Modifier) {
 
 /** An opened step: `key  value` lines, the command in a shell block, then the output. */
 @Composable
-private fun StepDetail(e: ChatEvent, modifier: Modifier) {
+private fun StepDetail(e: ChatEvent, running: Boolean, modifier: Modifier) {
     val p = LocalPalette.current
     if (e.act == "think") {
         // The agent's thinking: its text as written, no arguments (web/toolitem.ts THINKING_TOOL).
@@ -201,17 +189,18 @@ private fun StepDetail(e: ChatEvent, modifier: Modifier) {
                 Text(tr("Subagent result"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
                 Text(summary, style = MaterialTheme.typography.labelSmall, color = p.inkMuted)
             }
-            if (ToolGroups.running(e)) Text(tr("Running…"), style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
-            else {
-                val out = (if (e.kind == "command") e.output else e.result)?.takeIf { it.isNotEmpty() } ?: tr("(no output)")
-                Text(out, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = p.inkMuted, maxLines = 30, overflow = TextOverflow.Ellipsis, modifier = block)
+            val output = if (e.kind == "command") e.output else e.result
+            if (running && output.isNullOrEmpty() && summary.isNullOrEmpty()) {
+                ShimmerText(tr("Running…"), style = MaterialTheme.typography.labelSmall)
+            } else {
+                Text(output?.takeIf { it.isNotEmpty() } ?: tr("(no output)"), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = p.inkMuted, maxLines = 30, overflow = TextOverflow.Ellipsis, modifier = block)
             }
         }
     }
 }
 
 /** Tool calls in a row as one quiet line; tap to see each step. One step shows as that step. While the agent works on
- *  the last step, the line shows that step's label, pulsing. */
+ *  the last step, the line shows that step's label with a calm live dot. */
 @Composable
 fun ToolGroup(tools: List<ChatEvent>, live: Boolean = false) {
     if (tools.size == 1) return ToolStepRow(tools[0], live)
@@ -228,7 +217,8 @@ fun ToolGroup(tools: List<ChatEvent>, live: Boolean = false) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = p.inkFaint, modifier = Modifier.size(14.dp).rotate(chevron))
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).live(working))
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (working) p.inkMuted else p.inkFaint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (working) Dot(DotTone.ok, PartSize.sm, label = tr("Running"))
             DiffStat(tools.sumOf { it.added ?: 0 }, tools.sumOf { it.removed ?: 0 })
             if (tools.any(ToolGroups::failed)) Dot(DotTone.bad, PartSize.sm, label = tr("A step failed"))
         }
