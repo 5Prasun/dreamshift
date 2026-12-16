@@ -722,6 +722,32 @@ export const I = {
   ),
 };
 
+/** Priority marks for the chat list and the To-dos page. They live with the other icons so the To-dos page can stay off the first load. */
+export function priorityMark(kind: "urgent" | "none" | "bars", label: string, filled = 0) {
+  if (kind === "urgent") {
+    return (
+      <svg className="is-prio urgent" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+        <rect x="1" y="1" width="12" height="12" rx="3" fill="var(--danger)" />
+        <path d="M7 3.8v4M7 10v.2" stroke="var(--surface)" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === "none") {
+    return (
+      <svg className="is-prio" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+        <path d="M3 7h1.5M6.25 7h1.5M9.5 7H11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="is-prio" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label={label}>
+      {[0, 1, 2].map((i) => (
+        <rect key={i} x={2 + i * 3.7} y={9 - i * 3} width="2.6" height={3 + i * 3} rx=".8" fill="currentColor" opacity={i < filled ? 1 : 0.25} />
+      ))}
+    </svg>
+  );
+}
+
 /** The working wave's period: every row starts on this shared clock, so all rows wave in step. */
 export const WAVE_MS = 1600;
 let waveUsers = 0;
