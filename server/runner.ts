@@ -2645,7 +2645,7 @@ export function buildHandover(taskId: string, lead: string, userMessage: string,
     : '';
   const hasStack = events.some((e) => !e.hidden && !skip?.has(e.id) && e.kind === 'stack');
   const instructions = task ? handoverInstructions(task, hasStack) : '';
-  const conversation = transcript(taskId, maxChars, since, skip);
+  const conversation = transcript(taskId, maxChars, since, skip, task?.freshRun?.jobId ?? runJobs.get(taskId));
   return composeHandover(lead, summary, instructions, conversation, userMessage);
 }
 
@@ -6299,8 +6299,9 @@ export const HANDOVER_CHARS = 40_000;
 
 /** The conversation as text for an agent or the orchestrator. Too long, it keeps the newest part and the task's first
  *  message of the person (its goal), or the compaction summary in its place after a compaction, so a new session never
- *  loses what the task is for. `skip`: events left out (the ones the turn itself delivers). */
-export function transcript(taskId: string, maxChars = 14000, since = 0, skip?: Set<string>): string {
+ *  loses what the task is for. `skip`: events left out (the ones the turn itself delivers). `job`: the job whose
+ *  scheduled run goes on: its prompt stays whole and is kept like the goal, only earlier runs are shown in short. */
+export function transcript(taskId: string, maxChars = 14000, since = 0, skip?: Set<string>, job?: string): string {
   const task = getTask(taskId);
   return formatTranscript({
     task,
@@ -6313,6 +6314,7 @@ export function transcript(taskId: string, maxChars = 14000, since = 0, skip?: S
     maxChars,
     since,
     skip,
+    job,
   });
 }
 
