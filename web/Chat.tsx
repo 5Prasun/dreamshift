@@ -3123,7 +3123,7 @@ export function Chat(props: {
               variant="ghost"
               className={`title-btn${titleOpen ? " open" : ""}`}
               onClick={() => (props.onBack ? setTitleOpen((v) => !v) : canDo(task, "rename") && setRenaming(true))}
-              tip={tipFor(task, "rename", tr("Rename"))}
+              tip={tipFor(task, "rename", `${tr("Rename")} · ⌥R`)}
             >
               {task.channel === "whatsapp" && <span className="title-face"><BotFace size={28} state={expression(task)} alert={botAlertOf(task)} face={task.bot?.face || "g:smile"} /></span>}
               {task.channel === "inbox" && task.title === "Inbox manager" && <span className="title-face"><BotFace size={28} state={expression(task)} alert={botAlertOf(task)} face={task.bot?.face || "g:smile"} /></span>}
@@ -3246,7 +3246,7 @@ export function Chat(props: {
                   ]
                 : []),
               ...(props.onExport ? [{ icon: I.download, label: tr("Export as Markdown"), keys: "M", run: props.onExport }] : []),
-              { icon: I.pencil, label: tr("Rename"), run: () => setRenaming(true), off: !canDo(task, "rename") },
+              { icon: I.pencil, label: tr("Rename"), keys: "⌥R", run: () => setRenaming(true), off: !canDo(task, "rename") },
             ]}
           />
         </div>
