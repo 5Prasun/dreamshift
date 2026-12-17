@@ -4,6 +4,7 @@ What changed for the person who uses Taskdesk. Versions follow [semantic version
 
 ## Unreleased
 
+- Linux AppImage: Claude Code's hooks, status line and connectors and the `taskdesk` command keep working after the app restarts or updates. What an older version set up is repaired the next time the app starts.
 - Server updates wait at most 15 minutes (down from 45 minutes) to bundle a service restart while chats work, and routine server deploys skip redundant system package and Playwright checks.
 - Nightly care no longer gets the warning meant for a forgotten monitor, which asked its agent to unschedule it, and its done report is no longer turned back because of its own schedule.
 - One account is In use across every provider. Use for new chats holds until that account hits its limit or you pick a preferred model, then your saved order applies again. The pick does not change that order.
