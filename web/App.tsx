@@ -7300,7 +7300,8 @@ export function App() {
             </SetGroup>
   );
   const updateSettings = (
-            <SetAdvanced groups title={tr("Update settings")}>
+            <div className="set-adv-groups" role="group" aria-label={tr("Update settings")}>
+              {updatesGroup}
             {server && srvUpdate && <ServerUpdates s={srvUpdate} onAsk={askSrvUpdate} onNow={updateServerNow} busy={updBusy} desktop={desktopChannel} onMatch={matchDesktop} />}
             {!server && localVersion?.channel && (
               <SetGroup title={tr("This computer")}>
@@ -7344,7 +7345,7 @@ export function App() {
                 ))}
               </SetGroup>
             )}
-            </SetAdvanced>
+            </div>
   );
   // Your computer › This computer: its power.
   const thisComputer = !server && (
@@ -7562,7 +7563,6 @@ export function App() {
         return (
           <>
             <SetTitle title={tr("Maintenance")} />
-            {updatesGroup}
             {updateSettings}
             {care === null && (
               <SetGroup title={tr("Automatic repairs")}>
