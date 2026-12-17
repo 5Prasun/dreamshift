@@ -6528,7 +6528,7 @@ export async function summarize(taskId: string, o: { force?: boolean } = {}) {
 /** Renames a task that waits in Later to why it waits (remindTask in routes/tasks.ts), with an activity row. */
 export function renameForLater(taskId: string, title: string) {
   const t = getTask(taskId);
-  const clean = title.trim().replace(/\s+/g, ' ').slice(0, 90);
+  const clean = clip(title.trim().replace(/\s+/g, ' '), 90);
   if (!t || !clean || clean === t.title) return;
   updateTask(taskId, { title: clean });
   activity(taskId, 'rename', `Renamed for Later: “${clean}”`);

@@ -5,6 +5,7 @@
 // and the answer is gzipped with an ETag, so an unchanged list costs one small 304. Pure, tested in tasklist.test.ts.
 
 import type { Task } from './store.ts';
+import { clip } from '../web/imagerefs.ts';
 import { viewFor } from '../web/view.ts';
 import { HEAVY } from '../web/tasksync.ts';
 import { matches as searchMatches } from '../web/search.ts';
@@ -21,7 +22,7 @@ export function slimTask<T extends Partial<Task>>(t: T): T {
   if (t.status === 'archived') {
     for (const k of ['prompt', 'brief'] as const) {
       const v = out[k];
-      if (typeof v === 'string' && v.length > ARCHIVED_TEXT) out[k] = v.slice(0, ARCHIVED_TEXT);
+      if (typeof v === 'string' && v.length > ARCHIVED_TEXT) out[k] = clip(v, ARCHIVED_TEXT);
     }
   }
   return out as T;
@@ -46,7 +47,7 @@ export function phoneTask<T extends Partial<Task>>(t: T, now = Date.now()): T {
   const out: Record<string, unknown> = slimTask(t);
   for (const k of PHONE_SKIP) delete out[k];
   const p = out.prompt;
-  if (typeof p === 'string' && p.length > ARCHIVED_TEXT && now - (t.createdAt ?? 0) > PHONE_FULL_PROMPT) out.prompt = p.slice(0, ARCHIVED_TEXT);
+  if (typeof p === 'string' && p.length > ARCHIVED_TEXT && now - (t.createdAt ?? 0) > PHONE_FULL_PROMPT) out.prompt = clip(p, ARCHIVED_TEXT);
   return out as T;
 }
 
