@@ -701,6 +701,18 @@ if [ "${SHOTS_ONLY:-}" = issues ]; then issue_shots; kill %1 2>/dev/null || true
 quote_shots() { shot 41-reply-quote 10 -demoOpen demo-quote -demoQuote q4; }
 if [ "${SHOTS_ONLY:-}" = quote ]; then quote_shots; kill %1 2>/dev/null || true; exit 0; fi
 if [ "${SHOTS_ONLY:-}" = cards ]; then cards_shots; kill %1 2>/dev/null || true; exit 0; fi
+# One launch with staggered responses so every shot follows the same provider load.
+if [ "${SHOTS_ONLY:-}" = provider-progress ]; then
+  # Simulator launch time varies. Sample through startup and both replies instead of
+  # assuming the view has appeared a fixed number of seconds after simctl launch.
+  shot 84-providers-00 2 -demoSettings 1 -demoAccounts progress
+  for frame in {01..16}; do
+    sleep 2
+    xcrun simctl io "$DEV" screenshot "$OUT/84-providers-$frame.png"
+  done
+  kill %1 2>/dev/null || true
+  exit 0
+fi
 model_shots() { # the model picker (ModelPicker.swift): ♥, then the Claude tab
   for kind in codex antigravity acp; do
     shot "84-accounts-$kind" 10 -demoSettings 1 -demoAccounts "$kind"
