@@ -18,6 +18,7 @@ paths:
   - "server/loophooks.ts"
   - "server/loophooks.test.ts"
   - "server/agentloop.test.ts"
+  - "server/agentloop-stream.test.ts"
   - "server/unsentloop.test.ts"
   - "web/vendors.ts"
   - "web/inuse.ts"
@@ -48,6 +49,8 @@ Provider account cards show the email returned by Codex account/read or stored b
 On shared servers each ready non-Claude provider account has an immutable source person and an independently assignable owner. Administrators set the owner and team grants in Models. A new or replaced identity starts private. Other members see only explicitly granted accounts and can use them for status, model listing, and task runs: for Antigravity and Codex, `deploy/taskdesk-as --shared-from <src>` copies only the source person's auth token into a private folder of the running member (written as that member via `setpriv`, never as root) while the task process still runs strictly as the member; for key-based providers, `readSharedKeyFor` resolves an explicitly granted member's key. Revoking a grant drops cached models immediately and stops shared execution. "Check again" and usage caps act on the account's source, and on a colleague's account only an admin may use them.
 
 To resolve an account without starting a task, call POST /api/providers/:id/select-account with an optional account ID in pin. The service uses this member’s saved /account-order, then eligible owned and shared accounts. It checks grants again after the live provider and limit check. It returns account metadata or null.
+
+The loop treats a clean SSE EOF without either a finish reason or `[DONE]` as an interrupted response (#3855): `complete` retries it before any partial output or tool call is saved or executed. `server/agentloop-stream.test.ts` shows the retry.
 
 The loop's Write requires a string for `content` and Edit requires strings for `old_string` and `new_string` and a boolean for `replace_all` when present. An explicit empty string can clear a file or delete a match. Missing or mistyped values return a tool error before any write.
 
