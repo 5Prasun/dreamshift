@@ -1300,6 +1300,9 @@ type Run = {
   /** The turn's own message for the agent (with the messages no session read before it), without the cards still
    *  open: kept for the next turn, by its `keep`, when no engine read it (settleTurn). */
   first?: Pushed;
+  /** The messages in `first` that waited before this turn, or were sent now while it started: a Stop before the engine
+   *  read them keeps them (takeLeft). Not the turn's own. */
+  waited?: Pushed[];
   /** Claude Code: the uuid of the turn's first message in the inbox (its acknowledgement sets `outcome.read`). */
   firstUuid?: string | null;
   /** When readSession last got a message (the detach waits until the SDK has handed on what it read). */
@@ -2161,9 +2164,10 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
     // Messages no engine read (no usable account, or a session that failed before it read them; settleTurn): the agent
     // reads them first, e.g. a message queued before a crash, before "Continue where you stopped". One cancelled or
     // rewound meanwhile (its events hidden) is left out. A slash command or Explain reads none: they wait, still
-    // "Queued", for the next turn that does (#3365).
-    if (!command && !explain && getTask(task.id)?.unread?.length) {
+    // "Queued", for the next turn that does (#3365). So does a turn stopped before this point.
+    if (!command && !explain && !run.abort.signal.aborted && getTask(task.id)?.unread?.length) {
       taken = heldMessages(task.id);
+      run.waited = taken;
       updateTask(task.id, { unread: [] });
     }
     if (taken.length) {
@@ -2372,8 +2376,8 @@ function createSteerController(
   };
 
   const ackEntry = (entry: { uuid: string; p: Pushed }) => {
-    run.inbox.unread.delete(entry.uuid);
-    markTaken(taskId, entry.p);
+    // Not one a Stop or Send now took back meanwhile: that one still waits, "Queued".
+    if (run.inbox.unread.delete(entry.uuid)) markTaken(taskId, entry.p);
   };
 
   const ackAll = () => {
@@ -2417,7 +2421,7 @@ function createSteerController(
             const { uuid, p } = batch[i];
             if (stopped || !turnReady || run.abort.signal.aborted || run.sendNow || run.parked || run.detaching) {
               for (const rest of batch.slice(i)) {
-                run.inbox.unread.delete(rest.uuid);
+                if (!run.inbox.unread.delete(rest.uuid)) continue; // a Stop or Send now took it back
                 for (const id of rest.p.evIds) patchEvent(taskId, id, { queued: true, sendingNow: false });
                 run.inbox.late.push(rest.p);
               }
@@ -2434,7 +2438,7 @@ function createSteerController(
             }
             // Declined (turn ended race) or unsupported (permanent for this turn): restore queued mark and move to `late`.
             for (const rest of batch.slice(i)) {
-              run.inbox.unread.delete(rest.uuid);
+              if (!run.inbox.unread.delete(rest.uuid)) continue; // a Stop or Send now took it back
               for (const id of rest.p.evIds) patchEvent(taskId, id, { queued: true, sendingNow: false });
               run.inbox.late.push(rest.p);
             }
@@ -2611,6 +2615,19 @@ function keepUnread(taskId: string, msgs: Pushed[]) {
   const add = msgs.filter((m) => m.text.trim() && (!m.evIds.length || m.evIds.some((id) => shown.has(id)))).map(({ text, evIds }) => ({ text, evIds }));
   for (const m of add) for (const id of m.evIds) patchEvent(taskId, id, { queued: true, sendingNow: false });
   if (add.length) updateTask(taskId, { unread: [...(getTask(taskId)?.unread ?? []), ...add] });
+}
+
+/** Takes every message a stopped turn's engine did not read, to wait for the next turn. The turn's own first message is
+ *  the turn's, not a queued one: it is not sent again, only the messages it carried (`Run.waited`). */
+function takeLeft(run: Run): Pushed[] {
+  // Claude Code's first message is in the inbox until it is read, or until a drain moves it whole to the task's queue.
+  const unreadFirst = run.firstUuid ? run.inbox.unread.has(run.firstUuid) : !run.outcome.read;
+  const left = [...(unreadFirst ? (run.waited ?? []) : []), ...run.inbox.left(run.firstUuid ?? undefined)];
+  run.waited = undefined; // a second Stop must not take them again
+  run.inbox.unread.clear();
+  run.inbox.late.length = 0;
+  run.inbox.held.length = 0;
+  return left;
 }
 
 /** The task's held messages (Task.unread) still in the chat: Cancel and a rewind hide their events. */
@@ -3458,6 +3475,7 @@ async function codexTurn(task: Task, run: Run, provider: Provider, message: stri
   // (appServerDown), for a while: those run `codex exec` through the SDK with next-turn queueing.
   const where = `${launch.bin ?? 'sdk'}|${placeOf(task).id}|${task.owner ?? ''}|${selected.account ?? ''}`;
   let viaAppServer = codexTransport() === 'appserver' && !metered && !incog && !launch.env.OPENAI_API_KEY && !!launch.bin && !appServerDown(where);
+  if (run.abort.signal.aborted) throw new Error('stopped');
   openForTurn(viaAppServer);
   if (shared && !task.sessionId && !incog) message = `<developer_instructions>\n${instructions}\n</developer_instructions>\n\n${message}`;
   const toolEvents = new Map<string, string>();
@@ -6633,11 +6651,7 @@ export function stop(taskId: string, by?: ActBy) {
   }
   // A second Stop: the turn is shutting down already; messages sent after the first Stop still start the next turn.
   if (isStopped(run)) return;
-  // The turn's own first message is the turn's, not a queued one: it is not sent again.
-  keepUnread(taskId, [...after, ...run.inbox.left(run.firstUuid ?? undefined)]);
-  run.inbox.unread.clear();
-  run.inbox.late.length = 0;
-  run.inbox.held.length = 0;
+  keepUnread(taskId, [...after, ...takeLeft(run)]);
   // A stopped turn takes no new messages: from now on they go to `late` and start the next turn (settleTurn).
   run.inbox.close();
   run.sendNow = false;
@@ -7151,6 +7165,7 @@ function openingReplies(taskId: string, run: Run, message: string, evIds: string
   }
   if (!now.length) return { message, evIds };
   for (const p of now) markTaken(taskId, p);
+  run.waited = [...(run.waited ?? []), ...now];
   const suffix = '\n\n' + now.map((p) => p.text).join('\n\n');
   evIds = [...evIds, ...now.flatMap((p) => p.evIds)];
   const first = run.first;
@@ -7401,14 +7416,11 @@ function stopInDrain(taskId: string, after: Pushed[] = []) {
   const snap = (t.relay ?? null) as RelaySnap | null;
   const unit = run?.unit ?? snap?.unit;
   // A Codex run is gone once let go: what it had not read is in the snapshot then.
-  const given = run ? run.inbox.left(run.firstUuid ?? undefined) : (snap?.run.unread ?? []).map(([, p]) => p);
+  const given = run ? takeLeft(run) : (snap?.run.unread ?? []).map(([, p]) => p);
   const unread = [...after, ...given, ...t.queue.map((q) => ({ text: q.text, evIds: q.evIds ?? [] }))];
   if (run) {
     run.parked = true;
     run.sendNow = false;
-    run.inbox.unread.clear(); // taken above: a second Stop must not take them again
-    run.inbox.late.length = 0;
-    run.inbox.held.length = 0;
     run.inbox.close();
     run.abort.abort();
   }
