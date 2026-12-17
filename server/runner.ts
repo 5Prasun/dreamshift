@@ -134,7 +134,9 @@ import {
   getTask,
   isPersonMessage,
   listTasks,
+  normalizeEvent,
   patchEvent,
+  rawEvents,
   syncAsking,
   updateTask,
 } from './store.ts';
@@ -7648,29 +7650,34 @@ export function cutBetweenTurns(t: Pick<Task, 'status' | 'busy' | 'sessionId' | 
  *  it, and that decision ended with the old service (nothing else clears the flag). The card goes to the person, as after
  *  an escalation: it shows in every app and, like any new card, replaces the earlier open ones. The resumed agent is told
  *  it is still open (`stillOpen`), so it waits for the answer. */
-function openUndecided(taskId: string) {
-  for (const ev of getEvents(taskId)) {
-    if (ev.kind !== 'ask' || !ev.deciding) continue;
-    patchEvent(taskId, ev.id, { deciding: false });
-    if (ev.answered || ev.closed || ev.hidden) continue;
-    for (const a of openAsks(taskId)) if (a.id !== ev.id && !waitsForComputer(a)) closeAsk(taskId, a.id, 'Replaced by a newer card.');
-  }
+function openUndecided(taskId: string, ev: Extract<ChatEvent, { kind: 'ask' }>) {
+  patchEvent(taskId, ev.id, { deciding: false });
+  if (ev.answered || ev.closed) return;
+  for (const a of openAsks(taskId)) if (a.id !== ev.id && !waitsForComputer(a)) closeAsk(taskId, a.id, 'Replaced by a newer card.');
 }
 
 /** After a service restart: tasks that were mid-turn go on. */
 export function recover() {
-  // A card changed while the service was down: the lists need Task.asking right.
-  for (const t of listTasks()) if (t.status !== 'archived') syncAsking(t.id);
-  // Voice messages the agent had not read yet (their transcript was not ready): they go out when it is.
-  const voiced = new Set<string>();
+  // syncAsking loads the chat to restore its cards. Check for pending speech before the next
+  // chat can evict it, without rebuilding display labels for every tool call in the history.
+  const voiced = new Map<string, Extract<ChatEvent, { kind: 'user' }>[]>();
   for (const t of listTasks()) {
     if (t.status === 'archived') continue;
-    for (const ev of getEvents(t.id)) {
-      if (ev.kind !== 'user' || ev.voice?.state !== 'pending') continue;
-      voiced.add(t.id);
-      void resumeVoice(t.id, ev);
+    syncAsking(t.id);
+    const checkCards = t.busy || t.status === 'working' || t.pending === 'ask';
+    for (const row of rawEvents(t.id)) {
+      if (row.hidden) continue;
+      if (checkCards && row.kind === 'ask' && row.deciding) openUndecided(t.id, row);
+      if (row.kind !== 'user' || row.voice?.state !== 'pending') continue;
+      const ev = normalizeEvent(row, t.owner);
+      if (ev.kind !== 'user') continue;
+      const pending = voiced.get(t.id);
+      if (pending) pending.push(ev);
+      else voiced.set(t.id, [ev]);
     }
   }
+  // Restore every card before starting transcriptions, in each chat's original order.
+  for (const [id, messages] of voiced) for (const ev of messages) void resumeVoice(id, ev);
   // Tasks that waited for the person's Mac: on when it connects (onMacReady), under Needs you after the wait.
   for (const t of listTasks())
     if (t.macWait && !t.busy && t.status !== 'archived') {
@@ -7678,9 +7685,6 @@ export function recover() {
       // A move to the server that was due: after the grace (counted from this start), unless the Mac is back.
       if (failOverAllowed(t)) armFailover(t.id, macFailoverIn(macAwayFor(t.owner ?? null)));
     }
-  // A card the orchestrator was still deciding on: only a task that was in a turn can have one (or one that already
-  // waits on it, from a restart before this check); the other chats are not read for it.
-  for (const t of listTasks()) if (t.status !== 'archived' && (t.busy || t.status === 'working' || t.pending === 'ask')) openUndecided(t.id);
   for (const t of listTasks()) {
     if (voiced.has(t.id) && !t.busy) continue;
     if (neverStarted(t) && t.ownerFrom) {
