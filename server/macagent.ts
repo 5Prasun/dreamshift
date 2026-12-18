@@ -13,6 +13,7 @@
 // its result. Run here, those scripts only leave a mark ($TASKDESK_RESTART_MARK); the restart follows once the server
 // acknowledged the result, in a one-shot launchd job of its own (scripts/restart-service.sh --detached).
 import { claudeHere } from './claudethere.ts';
+import { cuaPermissions } from './macperms.ts';
 import { displayNameHere } from './computername.ts';
 import { agentsCheck } from './agentready.ts';
 import fs from 'node:fs';
@@ -328,6 +329,39 @@ export function startMacAgent() {
 
 /** Tests: the channel drops like on a network change (no close frame); the agent reconnects by itself. */
 /** The stats of the live channel (every 60 s); tests send them at once. */
+/** Cua Driver on this Mac for the server's setup checklist (setupitems.ts `serverCuaState`): its two macOS switches.
+ *  Runs only after the server tells this channel that computer use is on (`cuaAllowed` in `ready` / `ping`), never
+ *  before the person's yes (#1046: even read-only status attributes app access to Dreamshift). Not a cap: `cua` there
+ *  means the computer channel may start `cua-driver mcp` (Windows and Linux, computercua.ts), which a Mac does through
+ *  its own service. */
+let cuaAllowed = false;
+let cuaLast: { at: number; value: { cua: { accessibility: boolean; screenRecording: boolean } } } | null = null;
+const CUA_EVERY_MS = 5 * 60_000;
+const CUA_TIMEOUT_MS = 5_000;
+async function cuaHere(): Promise<{ cua?: { accessibility: boolean; screenRecording: boolean } | null }> {
+  if (!cuaAllowed) return { cua: null };
+  // Once both switches are on, ask at most every 5 minutes (stats go every minute); while missing or off, check each
+  // minute so an install or granted permission ticks the checklist quickly.
+  if (cuaLast && Date.now() - cuaLast.at < CUA_EVERY_MS) return cuaLast.value;
+  let timedOut = false;
+  try {
+    const p = await Promise.race([
+      cuaPermissions(),
+      new Promise<null>((r) => setTimeout(() => { timedOut = true; r(null); }, CUA_TIMEOUT_MS)),
+    ]);
+    if (timedOut || !p) return {};
+    if (p.installed) {
+      const value = { cua: { accessibility: p.accessibility, screenRecording: p.screenRecording } };
+      cuaLast = p.accessibility && p.screenRecording ? { at: Date.now(), value } : null;
+      return value;
+    }
+  } catch {
+    // reported as not there
+  }
+  cuaLast = null;
+  return { cua: null };
+}
+
 let sendStats: () => Promise<void> = async () => {};
 export const _sendStats = () => sendStats();
 export function _dropChannel() {
@@ -391,6 +425,8 @@ export async function macBrowserOp(m: { op?: unknown; site?: unknown; on?: unkno
 
 function connect(server: string) {
   connectedServer = server;
+  cuaAllowed = false;
+  cuaLast = null;
   status.state = 'connecting';
   // A server on the Dreamshift network: through the Mac app's proxy, with its secret (linkedserver.ts meshHeaders).
   const sock = new WebSocket(channelUrl(server), { headers: { 'x-taskdesk': '1', ...meshHeaders(server) }, handshakeTimeout: 15_000, maxPayload: 4 * 1024 * 1024 });
@@ -420,7 +456,7 @@ function connect(server: string) {
     void Promise.race([refreshBind().catch(() => false), new Promise((r) => setTimeout(r, 3_000))]).then(() => send({ t: 'hello', host: process.env.TASKDESK_MAC_NAME || os.hostname().replace(/\.local$/, ''), label: displayNameHere(), version: process.env.npm_package_version || pkgVersion() || '', commit: running()?.commit.slice(0, 7), channel: computerChannel() ?? 'edge', agent: AGENT, platform: process.platform, caps: capsHere(), guard: guardInfo(), home: os.homedir(), port: Number(process.env.TASKDESK_PORT ?? 5270), node: process.execPath, ...machine(), claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
     // The stats carry the caps too: a helper replaced while the channel stays (install.sh swaps the signed logins helper
     // without a service restart) changes them, and the server must know (logins-mint: Touch ID for sealed sign-ins).
-    sendStats = () => refreshBindIfChanged().then(() => void send({ t: 'stats', ...machine(), caps: capsHere(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
+    sendStats = () => refreshBindIfChanged().then(() => cuaHere()).then((cua) => void send({ t: 'stats', ...cua, ...machine(), caps: capsHere(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server), ...updateNow() }));
     stats = setInterval(() => void sendStats(), 60_000);
     // An update's steps (started here, from the phone, or by the Mac's own Update Now) go to the server as they come.
     lastFeed = JSON.stringify(progressHere());
@@ -443,18 +479,29 @@ function connect(server: string) {
       return;
     }
     // The server's ping: answered, so the server hears from this Mac every 25 s, not only with the stats each minute.
-    if (m.t === 'ping') return send({ t: 'pong' });
+    if (m.t === 'ping') {
+      const nextAllowed = (m as { cuaAllowed?: unknown }).cuaAllowed;
+      if (typeof nextAllowed === 'boolean' && nextAllowed !== cuaAllowed) {
+        cuaAllowed = nextAllowed;
+        cuaLast = null;
+        void sendStats();
+      }
+      return send({ t: 'pong' });
+    }
     if (m.t === 'pending') status.state = 'waiting-for-ok';
     else if (m.t === 'ready') {
       status.state = 'connected';
       status.since = Date.now();
+      cuaAllowed = (m as { cuaAllowed?: unknown }).cuaAllowed === true;
+      cuaLast = null;
       console.log(`[mac channel] connected to ${server}`);
       // Results that finished while the channel was down (the server acknowledges each).
       pruneJobs();
       for (const [id, j] of jobs) if (j.state === 'done') send({ t: 'result', id, ...j.result });
       // The agent commands the server may start here (agentready.ts): checked now, the answer goes out at once.
       const named = (m as { agents?: unknown }).agents;
-      if (Array.isArray(named)) void agents.setBins(named).then(() => send({ t: 'stats', ...machine(), channel: computerChannel() ?? 'edge', claude: claudeHere(), ...agentsNow(), ...chromePortHere(server) }), () => {});
+      if (Array.isArray(named)) void agents.setBins(named).then(() => sendStats(), () => {});
+      else if (cuaAllowed) void sendStats();
       // Item vaults (macitemlogins.ts): the phone key from the server, then the sync.
       startItems(sendNow);
     } else if ((m.t === 'run' || m.t === 'action' || m.t === 'passkey' || m.t === 'chrome-install' || m.t === 'chrome-store' || m.t === 'macbrowser') && typeof m.id === 'string') onJob(m as Parameters<typeof onJob>[0]);
