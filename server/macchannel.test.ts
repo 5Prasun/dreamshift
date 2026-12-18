@@ -88,6 +88,13 @@ test('the first connection of a Mac only asks; the person allows it once', async
   assert.equal(mc.macStatus('ann').paired?.id, 'nMac');
 });
 
+test('the computer says its keep awake in its hello: the server\'s checklist item awake reads it (a Linux service here)', async () => {
+  await until('awake in the info', () => mc.macStatus('ann').macs.some((m) => m.online && m.info?.awake));
+  const a = mc.macStatus('ann').macs.find((m) => m.online)!.info!.awake!;
+  assert.equal(typeof a.ready, 'boolean');
+  assert.equal(a.on, true, 'keep awake and "also while the server runs chats here" are on by default');
+});
+
 test("callerComputer: a web request from the paired computer is told apart from another device (the bound-key switch's prompt)", async () => {
   const sockOf = () => {
     const s = new net.Socket();
@@ -839,4 +846,11 @@ test('a Mac\'s Cua Driver report (hello, stats): its two switches, strict boolea
   assert.equal(mc.cuaThereOf(null), undefined, 'explicitly not installed or computer use off');
   assert.equal(mc.cuaThereOf([]), undefined, 'arrays are not valid Cua reports');
   assert.equal(mc.cuaThereOf('ready'), undefined);
+});
+
+test('awakeThereOf: keep awake a computer reports, strict booleans', () => {
+  assert.equal(mc.awakeThereOf(undefined), undefined);
+  assert.equal(mc.awakeThereOf([true]), undefined);
+  assert.deepEqual(mc.awakeThereOf({ on: true, ready: 'yes' }), { on: true, ready: false });
+  assert.deepEqual(mc.awakeThereOf({ on: true, ready: true }), { on: true, ready: true });
 });
