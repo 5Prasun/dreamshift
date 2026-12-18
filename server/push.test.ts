@@ -308,3 +308,14 @@ test('webActions: recommended answer, archive on done, remind and reply, transla
   assert.equal(askDe.actions?.[0]?.title, 'Empfohlene Antwort senden');
   saveSettings({ language: 'en' });
 });
+
+test('the badge counts what the lists show: not the assistant’s chat between its answers (#4713)', async () => {
+  const { createTask, updateTask } = await import('./store.ts');
+  const { badgeFor } = await import('./push.ts');
+  const before = badgeFor(null);
+  const assistant = createTask({ prompt: 'What is on my calendar today?', cwd: '/tmp', model: 'sonnet', channel: 'whatsapp', title: 'WhatsApp' });
+  updateTask(assistant.id, { status: 'input', pending: 'reply' });
+  assert.equal(badgeFor(null), before, 'a reply read in the messenger has no row');
+  updateTask(assistant.id, { pending: 'ask', asking: true });
+  assert.equal(badgeFor(null), before + 1, 'an open card does');
+});
