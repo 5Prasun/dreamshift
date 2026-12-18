@@ -222,6 +222,11 @@ test('CSV and TSV previews read the UTF-16 byte order mark before splitting rows
   assert.deepEqual(populatedPreviewRows(await documentPage('tsv', 'cities.tsv', tsv, '')), rows);
 });
 
+test('a CSV that is not UTF-8 reads as Windows-1252, as Excel on Windows saves it (#4719)', async () => {
+  const csv = Buffer.from('Name;Ort;Betrag\r\nMüller;Köln;12,50 \x80\r\n', 'latin1');
+  assert.deepEqual(populatedPreviewRows(await documentPage('csv', 'kunden.csv', csv, '')), [['Name', 'Ort', 'Betrag'], ['Müller', 'Köln', '12,50 €']]);
+});
+
 test('CSV preview keeps decimal commas in semicolon-separated amounts', async () => {
   const csv = 'Price;Tax;Total\n10,00;1,10;11,10\n20,00;2,20;22,20\n30,00;3,30;33,30\n40,00;4,40;44,40\n';
   assert.equal(guessSep(csv), ';');
