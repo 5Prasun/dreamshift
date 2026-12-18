@@ -307,7 +307,8 @@ export function setSourceSync(person: string | null, id: string, sync: SourceSyn
 // ---- Threads ----
 
 function cleanMessage(m: Record<string, unknown>, i: number): InboxMessage | null {
-  const text = typeof m.text === 'string' ? m.text.slice(0, 20000) : '';
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const text = typeof m.text === 'string' ? clip(m.text, 20000) : '';
   const at = num(m.at) ?? Date.now();
   if (!text.trim() && !Array.isArray(m.files)) return null;
   return {
