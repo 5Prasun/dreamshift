@@ -86,7 +86,8 @@ export type LoopResult = { lastText: string; steps: number; stopped: 'end' | 'ma
 export class LoopHttpError extends Error {
   status: number;
   constructor(status: number, body: string) {
-    super(`HTTP ${status}: ${body.slice(0, 500)}`);
+    // clip, not slice: a body cut at 500 never ends in half a surrogate pair.
+    super(`HTTP ${status}: ${clip(body, 500)}`);
     this.status = status;
   }
 }
