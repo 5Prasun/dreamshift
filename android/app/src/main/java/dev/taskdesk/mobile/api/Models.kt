@@ -498,8 +498,9 @@ data class ChatEvent(
     /** Admins: the server's automatic switch to the Dreamshift network (server/meshswitch.ts, ServerInfo.meshNotice). */
     val meshSwitch: MeshSwitchFacts? = null,
 ) {
-    /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. */
-    @Serializable data class Caps(val bots: Boolean? = null, val dictation: Boolean? = null)
+    /** `dictation`: speech to text works on the server (whisper.cpp or a cloud key); false: no mic anywhere. `team`:
+     *  Settings › Team, a server's admins and the one person of a server for one person (null: an older server). */
+    @Serializable data class Caps(val bots: Boolean? = null, val dictation: Boolean? = null, val team: Boolean? = null)
 
     /** The mic shows: voice input is on and speech to text works on the server. null (an older server): yes, as before. */
     val micShown: Boolean get() = voice != false && caps?.dictation != false
