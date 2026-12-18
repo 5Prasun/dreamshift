@@ -8440,7 +8440,6 @@ export function App() {
             setPhoneChat(true);
           }}
         >
-          {isCurrentChat && <span className="srow-selection" aria-hidden="true" />}
           {t.bot ? (
             <span className="srow-face" aria-hidden="true">
               <BotFace
