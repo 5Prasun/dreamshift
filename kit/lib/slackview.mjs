@@ -117,12 +117,12 @@ export function viewMessage(m, me, teamUrl, channel) {
       .slice(0, 5)
       .map(a => ({
         ...(a.color ? { color: SLACK_COLORS.get(a.color) ?? (/^#?[0-9a-f]{3,8}$/i.test(a.color) ? `#${String(a.color).replace(/^#/, '')}` : undefined) } : {}),
-        ...(a.author_name ? { author: String(a.author_name).slice(0, 200) } : {}),
-        ...(a.pretext ? { pretext: String(a.pretext).slice(0, 2000) } : {}),
-        ...(a.title ? { title: String(a.title).slice(0, 500) } : {}),
+        ...(a.author_name ? { author: cutText(String(a.author_name), 200) } : {}),
+        ...(a.pretext ? { pretext: cutText(String(a.pretext), 2000) } : {}),
+        ...(a.title ? { title: cutText(String(a.title), 500) } : {}),
         ...(a.title_link && /^https?:/i.test(a.title_link) ? { link: a.title_link } : {}),
-        ...(a.text || a.fallback ? { text: String(a.text || a.fallback).slice(0, 4000) } : {}),
-        ...(a.footer ? { footer: String(a.footer).slice(0, 300) } : {}),
+        ...(a.text || a.fallback ? { text: cutText(String(a.text || a.fallback), 4000) } : {}),
+        ...(a.footer ? { footer: cutText(String(a.footer), 300) } : {}),
       })),
     reactions: (m.reactions ?? []).slice(0, 50).map(r => ({ name: String(r.name), count: Number(r.count) || (r.users ?? []).length, users: (r.users ?? []).slice(0, 50), mine: (r.users ?? []).includes(me) })),
     url: permalink(teamUrl, channel, m.ts, reply),
