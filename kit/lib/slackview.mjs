@@ -77,7 +77,7 @@ export function fileOf(f) {
   const thumb = String(f.mimetype ?? '').startsWith('image/') && !/svg/i.test(f.mimetype) ? f.thumb_720 || f.thumb_480 || f.thumb_360 : undefined
   return {
     id: f.id,
-    name: String(f.title || f.name || 'File').slice(0, 300),
+    name: cutText(String(f.title || f.name || 'File'), 300),
     mime: f.mimetype ? String(f.mimetype).slice(0, 100) : undefined,
     type: f.pretty_type ? String(f.pretty_type).slice(0, 60) : undefined,
     size: Number(f.size) || undefined,
