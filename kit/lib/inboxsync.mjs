@@ -392,7 +392,7 @@ export function gmailThread(th, me, { any = false } = {}) {
       fromMe: mine(m),
       at: Number(m.internalDate) || Date.now(),
       text: clip(stripQuoted(bodyOf(m.payload)) || tidyText(decodeEntities(m.snippet ?? ''))),
-      to: header(m.payload, 'To').slice(0, 400) || undefined,
+      to: cutText(header(m.payload, 'To'), 400) || undefined,
       // Attachment names (the Inbox's search: has:attachment), only when there are some.
       ...(() => {
         const files = mailParts(m.payload).files.map(f => String(f.name).slice(0, 200)).slice(0, 20)
