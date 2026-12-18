@@ -201,6 +201,8 @@ type TurnOutcome = {
   read?: boolean;
   /** The account hit its usage limit: the text Claude Code showed, and when it resets (ms), if known. */
   limit: { text: string; resetsAt: number | null; /** a limit of one model or extra usage only: the account itself is not limited */ partial?: boolean; /** another provider's sign-in expired (not a quota): moves on like a limit */ signedOut?: boolean } | null;
+  /** A refused limit of one model from rate_limit_event; may be a subagent's model, so it counts only when the main thread is refused. */
+  modelLimit?: { resetsAt: number | null };
 };
 
 const LIMIT_TEXT = /you['’]ve hit your .*limit|usage limit reached/i;
@@ -5483,7 +5485,8 @@ export function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvent
     // Extra usage pays (isUsingOverage): Claude Code goes on, so the turn does too.
     if (limitStops(info)) {
       const at = typeof info.resetsAt === 'number' ? (info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt) : null;
-      outcome.limit = { text: outcome.limit?.text ?? 'Usage limit reached.', resetsAt: at, ...(limitIsAccountWide(info.rateLimitType) ? {} : { partial: true }) };
+      if (limitIsAccountWide(info.rateLimitType)) outcome.limit = { text: outcome.limit?.text ?? 'Usage limit reached.', resetsAt: at };
+      else outcome.modelLimit = { resetsAt: at };
     }
     return;
   }
@@ -5512,7 +5515,8 @@ export function handleMessage(taskId: string, m: SDKMessage, run: Run, toolEvent
     if (!busy && (m.error === 'rate_limit' || (m.error && limitText))) {
       // Not a chat message: the task shows the limit state instead.
       broadcast({ type: 'delta-clear', taskId });
-      outcome.limit = { text: limitText?.text ?? outcome.limit?.text ?? 'Usage limit reached.', resetsAt: outcome.limit?.resetsAt ?? null, ...(outcome.limit?.partial ? { partial: true } : {}) };
+      const partial = outcome.limit?.partial || (!outcome.limit && !!outcome.modelLimit);
+      outcome.limit = { text: limitText?.text ?? outcome.limit?.text ?? 'Usage limit reached.', resetsAt: outcome.limit?.resetsAt ?? outcome.modelLimit?.resetsAt ?? null, ...(partial ? { partial: true } : {}) };
       return;
     }
     // What this request sent to the model (system prompt, tools, memory, messages): the panel shows it next to the
