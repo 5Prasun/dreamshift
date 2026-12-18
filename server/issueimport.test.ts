@@ -97,6 +97,22 @@ test('Linear again: an issue deleted or archived there is asked with the archive
   mock.restoreAll();
 });
 
+test('a Linear refresh only closes issues from the teams picked for this run', async (t) => {
+  const teamIssue = (key: string) => ({ ...node(1), id: `team-${key}`, identifier: `${key}-1`, team: { key, name: key } });
+  const rows = [teamIssue('ENG'), teamIssue('MKT')];
+  const { fromLinear } = await import('./issueimport.ts');
+  issues.importIssues(null, rows.map((r) => fromLinear(r, () => null)));
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: { body: string }) => {
+    const { variables } = JSON.parse(init.body);
+    if (!variables.ids) return Response.json({ data: { issues: { nodes: [], pageInfo: { hasNextPage: false } } } });
+    assert.deepEqual(variables.teams, ['ENG']);
+    // Every requested id comes back done: only the picked team's may change here.
+    return Response.json({ data: { issues: { nodes: rows.map((r) => ({ ...r, state: { type: 'completed', name: 'Done' } })) } } });
+  });
+  assert.equal((await importLinear(null, 'k', ['ENG'])).updated, 1);
+  assert.equal(issues.findIssue(null, 'MKT-1')!.status, 'backlog');
+});
+
 test('a run again follows only what changed there (followsOutside)', () => {
   assert.equal(issues.followsOutside('todo', 'done', 'todo'), true);
   assert.equal(issues.followsOutside('todo', 'todo', 'progress'), false, 'unchanged there: ours stays');
