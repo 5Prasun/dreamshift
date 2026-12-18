@@ -265,7 +265,8 @@ export function removeSource(person: string | null, id: string) {
 }
 
 function applyStyle(s: InboxSource, text: unknown, samples: unknown, by: 'agent' | 'person') {
-  const t = typeof text === 'string' ? text.trim().slice(0, 8000) : '';
+  // clip, not slice: a limit inside an emoji drops one character, never half a surrogate pair.
+  const t = typeof text === 'string' ? clip(text.trim(), 8000) : '';
   if (!t) throw new Error('style is empty');
   s.style = { text: t, samples: typeof samples === 'number' && samples >= 0 ? Math.round(samples) : s.style?.samples ?? 0, at: Date.now(), by };
   s.styleState = 'ready';
