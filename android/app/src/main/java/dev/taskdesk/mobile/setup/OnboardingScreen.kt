@@ -198,7 +198,7 @@ fun OnboardingScreen(api: Api, shared: Boolean, adds: Boolean, replay: Boolean =
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             BotFace(face = BotRules.DEFAULT_FACE, state = BotAvatarState.WORKING, size = 104.dp)
-            Text(tr("Welcome to Taskdesk Cloud"), style = MaterialTheme.typography.headlineSmall, color = p.ink, textAlign = TextAlign.Center)
+            Text(tr("Welcome to Dreamshift Cloud"), style = MaterialTheme.typography.headlineSmall, color = p.ink, textAlign = TextAlign.Center)
             Text(tr("Give your AI agents a task and they’ll keep working on your private server, even when you close the app."), color = p.inkMuted, textAlign = TextAlign.Center)
             Primary(tr("Continue"), busy = busy) {
                 busy = true
@@ -257,7 +257,7 @@ fun OnboardingScreen(api: Api, shared: Boolean, adds: Boolean, replay: Boolean =
     }
 }
 
-/** P1: the first name and what Taskdesk is for (neither ticked at first, as on the desktop). */
+/** P1: the first name and what Dreamshift is for (neither ticked at first, as on the desktop). */
 @Composable
 private fun HelloScreen(known: String, everydayAt: Boolean = false, devAt: Boolean = false, onNext: (String, Boolean, Boolean) -> Unit) {
     val p = LocalPalette.current
@@ -266,7 +266,7 @@ private fun HelloScreen(known: String, everydayAt: Boolean = false, devAt: Boole
     var dev by rememberSaveable(devAt) { mutableStateOf(devAt) }
     WizardTitle(tr(SetupFlow.screen("hello").title))
     OutlinedTextField(value = typed, onValueChange = { typed = it.take(40) }, singleLine = true, label = { Text(tr("First name")) }, modifier = Modifier.fillMaxWidth())
-    Text(tr("What will you use Taskdesk for? Pick one or both."), color = p.inkMuted)
+    Text(tr("What will you use Dreamshift for? Pick one or both."), color = p.inkMuted)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Tick(everyday, tr("Everyday work"), tr("Email, documents, research, websites.")) { everyday = it }
         Tick(dev, tr("Also for code"), tr("Agents work in your GitHub repositories. Turns on the developer view; Settings › App can change it.")) { dev = it }
@@ -387,7 +387,7 @@ private fun GithubScreen(api: Api, onDone: () -> Unit, onSkip: () -> Unit) {
                     OutlinedButton(onClick = { clip.setText(AnnotatedString(code)) }) { Text(tr("Copy")) }
                     Button(onClick = { openUrl(ctx, url.ifEmpty { "https://github.com/login/device" }) }) { Text(tr("Open github.com/login/device")) }
                 }
-                Text(tr("Finish signing in on GitHub. Taskdesk continues automatically."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
+                Text(tr("Finish signing in on GitHub. Dreamshift continues automatically."), style = MaterialTheme.typography.bodySmall, color = p.inkMuted)
             }
             TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth()) { Text(tr("Skip for now")) }
         }
@@ -413,8 +413,8 @@ private fun IntroScreen(first: String?, busy: Boolean, onStart: () -> Unit, onLa
     val p = LocalPalette.current
     Text(tr("You’re ready"), style = MaterialTheme.typography.labelLarge, color = p.inkMuted)
     WizardTitle(
-        if (first != null) tr("Nice work, {name}. Now let’s make Taskdesk yours.", "name" to first) else tr("Nice work. Now let’s make Taskdesk yours."),
-        tr("Finish setting up and customizing Taskdesk with your agent, in a chat: it asks what you work on and walks you through each step. Every step can be skipped."),
+        if (first != null) tr("Nice work, {name}. Now let’s make Dreamshift yours.", "name" to first) else tr("Nice work. Now let’s make Dreamshift yours."),
+        tr("Finish setting up and customizing Dreamshift with your agent, in a chat: it asks what you work on and walks you through each step. Every step can be skipped."),
     )
     Primary(tr(SetupFlow.screen("intro").primary), busy = busy, onClick = onStart)
     TextButton(onClick = onLater, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(tr("Look around first")) }

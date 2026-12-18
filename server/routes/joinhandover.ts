@@ -182,7 +182,7 @@ export async function applyBundle(ctx: Ctx, person: string | null, b: Bundle): P
   }
   const serverTour = loadTour(person);
   const movedTour = mergedTour(serverTour, b.tour);
-  // The computer's answer to "How will you use Taskdesk?" is the Developer switch here too (when none is set yet).
+  // The computer's answer to "How will you use Dreamshift?" is the Developer switch here too (when none is set yet).
   const dev = tourDeveloper(movedTour);
   if (dev !== undefined && typeof getSettings(person).features.developer !== 'boolean') saveSettings({ features: { ...getSettings(person).features, developer: dev } }, person);
   if (fresh && toured) saveSettings({ onboardedAt: Date.now() }, person);
@@ -228,7 +228,7 @@ export async function applyBundle(ctx: Ctx, person: string | null, b: Bundle): P
     const githubReady = !!(await githubLoginSettled(p, 2000));
     const sec = isServer() ? serverSecurity() : { installed: false };
     const events = b.task.events;
-    // The sign-ins the server still needs: Taskdesk starts them itself and puts one card into the session.
+    // The sign-ins the server still needs: Dreamshift starts them itself and puts one card into the session.
     const email = b.logins.claude && b.logins.claude !== 'signed in' ? b.logins.claude : null;
     const claudeEmail = !claudeReady && isMultiplayer() && email ? email : null;
     const github = !githubReady && !!p && (!!b.logins.github || !loadStored(person).declined?.github);

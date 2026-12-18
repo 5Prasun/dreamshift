@@ -115,7 +115,7 @@ function Coach() {
         <div className="pc-zero-card" ref={zeroAt}>
           <MascotFace size={74} />
           <h1 id="pc-zero-title">{tr('All set!')}</h1>
-          <p>{tr('You just took your first steps in Taskdesk.')}</p>
+          <p>{tr('You just took your first steps in Dreamshift.')}</p>
           <Button variant="primary" size="lg" kbd="↵" onClick={() => tell('done')}>
             {tr('Continue')}
           </Button>
