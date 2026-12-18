@@ -247,3 +247,9 @@ test('fileTarget: path, file:// and a bare absolute path are files; web and Drea
   assert.equal(fileTarget('https://host.example.com:8443'), undefined);
   assert.equal(fileTarget(undefined), undefined);
 });
+
+test('a UTF-16 text file reads as text, as a UTF-16 CSV does (what Windows PowerShell writes for >) (#4715)', async () => {
+  fs.writeFileSync(path.join(work, 'site/files.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Grüße aus Köln\r\n', 'utf16le')]));
+  const { body } = await get(pv.localBrowserUrlFor(task, 'site/files.txt'));
+  assert.match(body, /<pre>Grüße aus Köln\r?\n/);
+});
