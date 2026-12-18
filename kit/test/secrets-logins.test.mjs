@@ -114,6 +114,12 @@ test('checks: the built-in ones by prefix, and hasCheck says whether a Check can
   assert.equal(chk.hasCheck('example-h', 'missing'), false)
 })
 
+test('checks: an sk- key of another provider is never sent to OpenAI, an OpenAI key still is (#4728)', () => {
+  const what = v => chk.checkFor('x', 'y', v, {})?.what ?? null
+  assert.equal(what(`sk-${'0123456789abcdef'.repeat(2)}`), null, 'DeepSeek: sk- and 32 hex digits')
+  assert.equal(what('sk-proj-0123456789abcdefghijKLMN'), 'OpenAI')
+})
+
 test('verdict: what an answer says about a key, the same for the kit and the server', () => {
   const stripe = chk.checkFor('x', 'y', 'sk_test_abc', {})
   const resend = chk.checkFor('x', 'y', 're_abc', {})
