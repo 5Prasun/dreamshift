@@ -395,7 +395,7 @@ export function gmailThread(th, me, { any = false } = {}) {
       to: cutText(header(m.payload, 'To'), 400) || undefined,
       // Attachment names (the Inbox's search: has:attachment), only when there are some.
       ...(() => {
-        const files = mailParts(m.payload).files.map(f => String(f.name).slice(0, 200)).slice(0, 20)
+        const files = mailParts(m.payload).files.map(f => cutText(String(f.name), 200)).slice(0, 20)
         return files.length ? { files } : {}
       })(),
     }
