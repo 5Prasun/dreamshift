@@ -319,7 +319,11 @@ node_ok || fail "Node $(node -v 2>/dev/null) is too old: Dreamshift needs 22.18 
 [ "$(command -v node)" = /usr/bin/node ] || warn "node is $(command -v node); deploy/taskdesk.service starts /usr/bin/node."
 ok "Node $(node -v)"
 PNPM_VERSION="$(jq -r '.packageManager // "pnpm@10"' "$ROOT/package.json" | sed 's/^pnpm@//; s/+.*//')"
-if ! have pnpm || [ "$(pnpm -v 2>/dev/null)" != "$PNPM_VERSION" ]; then npm install -g --silent "pnpm@$PNPM_VERSION" >/dev/null; fi
+if ! have pnpm || [ "$(pnpm -v 2>/dev/null)" != "$PNPM_VERSION" ]; then
+  pnpm_cutoff="$(date -u -d '3 days ago' +%FT%TZ)"
+  npm install -g --before="$pnpm_cutoff" "pnpm@$PNPM_VERSION" >/dev/null \
+    || fail "Could not install pnpm $PNPM_VERSION from releases published by $pnpm_cutoff."
+fi
 ok "pnpm $(pnpm -v)"
 
 step "GitHub CLI"
@@ -913,6 +917,9 @@ elif [ -n "${UPD_DIR:-}" ]; then
     || warn "could not start taskdesk-security.path: systemctl status taskdesk-security.path"
   # The app shows the state from the first look on.
   [ -f /var/lib/taskdesk-security/status.json ] || "$UPD_DIR/scripts/server/secure.sh" check >/dev/null 2>&1 || true
+  install -d -m 0755 /etc/systemd/system/apt-daily-upgrade.service.d
+  sed -e "s#@CHECKOUT@#$UPD_DIR#g" -e "s#@DATA@#$DATA#g" "$APP/deploy/taskdesk-security-apt.conf" >/etc/systemd/system/apt-daily-upgrade.service.d/90-taskdesk-security.conf
+  chmod 0644 /etc/systemd/system/apt-daily-upgrade.service.d/90-taskdesk-security.conf
   # Server Security's hourly scan (docs/server-security.md): installed always, it does nothing while the feature is off.
   for u in taskdesk-security-scan.service taskdesk-security-scan.timer; do
     sed -e "s#@CHECKOUT@#$UPD_DIR#g" -e "s#@DATA@#$DATA#g" "$APP/deploy/$u" >"/etc/systemd/system/$u"
