@@ -28,7 +28,7 @@ Setup checklist (docs/onboarding-research.md): `server/setupitems.ts` codes the 
 
 The steps and detail lines a person reads never name the kit's command (`taskdesk`/`dreamshift` is on the PATH of agents and of a checkout's install, not of a desktop app install, #5760): Chrome for agents and Cua Driver send the person to Settings › Connectors (⇧M), where both are catalog connectors with Connect; only the agents' `how` texts use `taskdesk add`.
 
-`POST /api/setup-items/agent` starts one setup task per person, also for two clicks at once (`startSetupAgent` waits for a start still on its way; test `server/setupagentonce.test.ts`).
+`POST /api/setup-items/agent` starts one setup task per person, also for two clicks at once (`startSetupAgent` waits for a start still on its way; test `server/setupagentonce.test.ts`). Without a ready model (`modelsReady`, as the tour's finish checks) it starts nothing and answers 400 with `NO_MODEL_YET` ("Connect a model first: …", #5763): an agent could not start, and a chat that fails at once was the person's first chat. The web's sidebar entry, ⇧S and ⌘K then open the model accounts (⇧A) with that sentence translated (`noModelYet` in `web/App.tsx`); the phones never start the setup agent. The engine-missing texts of `server/turnfailure.ts` (`ENGINE_MISSING`) and `NO_MODEL_YET` have German, Spanish and French in the server dictionaries of the web and both phones (test in `server/turnfailure.test.ts`).
 
 See also (notes that name the same files; read them before you change shared rules): `server-mode-install`, `computer-channel`, `first-start-tour`, `web-misc`.
 
