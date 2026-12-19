@@ -63,8 +63,9 @@ struct DeltaMerge: Equatable {
 }
 
 /// One task's text on its way (the open chat's StreamingBubble observes only this, so an update redraws the bubble,
-/// not the chat). Updates show at most `frame` apart (~30 a second). The text goes when the chat's load shows the
-/// message (`settle`), or `endedWait` after its end when no load does.
+/// not the chat). Updates show at most `frame` apart (~30 a second), `slowFrame` (~10 a second) while the person types
+/// in that chat (`slow`, ChatModel.composing): each key needs the main thread free. The text goes when the chat's load
+/// shows the message (`settle`), or `endedWait` after its end when no load does and none waits to show (`holding`).
 @MainActor
 final class AgentText: ObservableObject {
     private static var boxes: [String: AgentText] = [:]
@@ -84,8 +85,14 @@ final class AgentText: ObservableObject {
     private var gen = 0
     /// The open chat checks whether its events show the text already (an end that came after the load with the message).
     var onEnd: (() -> Void)?
+    /// The person types in this chat (ChatModel.composing): fewer updates, the text is the same.
+    var slow = false
+    /// The chat holds a changed load while the person types (ChatModel.hold): its message may be in it, so the ended
+    /// text stays until that load shows (`settle`), never cleared by the `endedWait` timer meanwhile.
+    var holding = false
 
     nonisolated static let frame: TimeInterval = 1.0 / 30
+    nonisolated static let slowFrame: TimeInterval = 0.1
     nonisolated static let endedWait: TimeInterval = 8
 
     static func apply(_ taskId: String, at: Int, piece: String) {
@@ -106,9 +113,15 @@ final class AgentText: ObservableObject {
         b.onEnd?()
         let g = b.gen
         Task { @MainActor [weak b] in
-            try? await Task.sleep(for: .seconds(AgentText.endedWait))
-            guard let b, b.gen == g, b.merge.ended else { return }
-            b.clear()
+            while true {
+                try? await Task.sleep(for: .seconds(AgentText.endedWait))
+                guard let box = b, box.gen == g, box.merge.ended else { return }
+                // A load waits to show (the person types): the timer starts again, the load's `settle` clears it.
+                if !box.holding {
+                    box.clear()
+                    return
+                }
+            }
         }
     }
 
@@ -139,7 +152,7 @@ final class AgentText: ObservableObject {
     private func flushSoon() {
         guard !flushing else { return }
         flushing = true
-        let wait = max(0, flushedAt.timeIntervalSinceNow + AgentText.frame)
+        let wait = max(0, flushedAt.timeIntervalSinceNow + (slow ? AgentText.slowFrame : AgentText.frame))
         Task { @MainActor [weak self] in
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard let self else { return }

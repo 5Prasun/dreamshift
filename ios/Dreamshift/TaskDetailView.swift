@@ -124,7 +124,8 @@ struct TaskChat: View {
     /// New rows come in above the card, so the chat then holds its bottom still, not its top (ChatFollow).
     @State private var readingCard = false
     /// Where the open card starts in the chat's content (not on screen): it changes only when something above it
-    /// changes, never by scrolling (ChatFollow holds the card still with it).
+    /// changes, never by scrolling (ChatFollow holds the card still with it). Kept in ChatLayout; state only while
+    /// ChatFollow uses it (`syncCardPlace`).
     @State private var cardPlace: ChatFollow.CardPlace?
     /// Any part of the card is in the visible chat (above the reply box). Kept as a yes/no, not the card's position:
     /// a position changes on every frame while the chat scrolls, and each change built the whole chat again (lag).
@@ -472,6 +473,149 @@ struct TaskChat: View {
         var loaded: Bool
     }
     var body: some View {
+        withLifecycle(withPreviews(withSheetsAndTasks(chatBody)))
+    }
+
+    @ViewBuilder
+    private func withPreviews<V: View>(_ content: V) -> some View {
+        content
+        // A card that asks for a written answer: the reply box is its field (its placeholder says so). No keyboard by
+        // itself: on a phone it would cover the dock and the options.
+        // Leaving the task stops the pending "Up next" (it would open another task later).
+        // A page the agent opens while this chat is open (`ui` open_artifact): beside the chat on two pages, as the
+        // desktop app opens its pane; on one page the "Open preview" row at the bottom offers it until it is opened
+        // (PreviewSeen, #1413).
+        .onChange(of: taskId, initial: true) { _, id in previewOpenedAt = PreviewSeen.seen(id) }
+        .onChange(of: task?.effectiveLocalBrowserPages.first?.at, initial: true) { _, at in
+            guard let t = task else { return }
+            let newest = at ?? 0
+            guard let seen = seenPreviewAt else { seenPreviewAt = newest; return }
+            guard newest > seen, let p = t.effectiveLocalBrowserPages.first else { return }
+            seenPreviewAt = newest
+            if let previewBeside { markPreviewSeen(p.at); previewBeside(p.url) }
+        }
+        .fullScreenCover(isPresented: $showPreviews) { PreviewsSheet(previews: task?.effectiveLocalBrowserPages ?? [], api: store.api, taskId: taskId, start: previewStart) }
+        // Links in the chat and on the cards: a path on the server opens its preview or says why it cannot (#1413).
+        // One action for the chat's life (ChatModel): a new one on each build changed every message's environment.
+        .environment(\.openURL, model.openURL { openLink($0) })
+        .alert(tr("This file is on the server; ask the agent to open it in the local browser."), isPresented: $serverFileNote) {
+            Button(tr("OK"), role: .cancel) {}
+        }
+        .fullScreenCover(isPresented: $showBrowser) { if let api = store.api { LiveBrowserView(api: api, url: nil, taskId: taskId) } }
+        .task { await load(); await store.loadPlaces(); if loaded, let t = task, store.isUnread(t) { await store.markSeen(t, unread: false) } }
+        #if DEBUG
+        // Screenshots: `-demoPreviews 1` opens the task's previews once they are in (`-demoPreviewPage <n>` one of them).
+        .task {
+            guard UserDefaults.standard.bool(forKey: "demoPreviews") else { return }
+            var tries = 0
+            while (task?.effectiveLocalBrowserPages ?? []).isEmpty, tries < 40 { try? await Task.sleep(for: .milliseconds(250)); tries += 1 }
+            if let p = task?.effectiveLocalBrowserPages, !p.isEmpty {
+                let n = Int(UserDefaults.standard.string(forKey: "demoPreviewPage") ?? "")
+                openPreview(n.flatMap { p.indices.contains($0) ? p[$0].url : nil })
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func withLifecycle<V: View>(_ content: V) -> some View {
+        content
+        .onAppear {
+            startPoll()
+            model.setLinks { openLink($0) }
+            #if DEBUG
+            // Simulator walkthroughs: `-demoDraft <text>` fills the reply box, `-demoAttach <paths>` attaches files, `-demoSend 1` sends it after 2 s, `-demoDictation recording` shows that state.
+            let d = UserDefaults.standard
+            if let t = d.string(forKey: "demoDraft") { draft = t }
+            // `-demoAttach "/path/a.png,/path/b.pdf"`: attaches these files (uploads them) as the paperclip would.
+            if let list = d.string(forKey: "demoAttach"), files.isEmpty { files.addFiles(list.split(separator: ",").map { URL(fileURLWithPath: String($0)) }, api: store.api) }
+            if let t = d.string(forKey: "demoType") { // types the text letter by letter with the keyboard open, then sends with `-demoSend 1`
+                focused = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    for c in t { draft.append(c); try? await Task.sleep(for: .milliseconds(90)) }
+                    if d.bool(forKey: "demoSend") { try? await Task.sleep(for: .seconds(0.6)); await sendDraft() }
+                }
+            } else if d.bool(forKey: "demoSend"), !Self.demoSent {
+                // Once per launch: the task that opens next ("Up next") must not send the same text.
+                Self.demoSent = true
+                Task { try? await Task.sleep(for: .seconds(2)); await sendDraft() }
+            }
+            if d.string(forKey: "demoDictation") == "recording" { dictation.state = .recording; dictation.level = 0.6 }
+            // `-demoVoice locked`: the recording state for screenshots (no microphone in the simulator).
+            if let v = d.string(forKey: "demoVoice") {
+                if v == "hint" { voice.showHint(for: 60) } else {
+                    voice.begin()
+                    voice.started = Date().addingTimeInterval(-7)
+                    for level in Self.demoVoiceLevels() { voice.push(level) }
+                    dictation.state = .recording
+                    dictation.level = 0.5
+                    switch v {
+                    case "cancel": voice.drag = CGSize(width: -70, height: 0)
+                    case "lock": voice.drag = CGSize(width: 0, height: -45)
+                    case "locked": voice.phase = .locked
+                    default: break
+                    }
+                }
+            }
+            if d.bool(forKey: "demoArchive"), !Self.demoArchived {
+                Self.demoArchived = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { archive() }
+            }
+            if let f = d.string(forKey: "demoDictateUI") {
+                Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    try? await dictation.playDemo(f)
+                    if d.bool(forKey: "demoSendWhileLive") {
+                        Dictation.demoLog("demo send while live, box: \(draft)")
+                        await sendDraft()
+                    } else if let t = await dictation.finish(api: store.api) { draft = t }
+                }
+            }
+            #endif
+        }
+        // Leaving the chat never ends a recording (VoiceRecorder): it goes on, and the RecordingPill shows it.
+        .onDisappear { speaker.stop(); model.stopPoll(); DictationJobs.shared.hide(taskId); VoiceRecorder.shared.hide(taskId) }
+        // A dictated text that is ready goes into the box while it shows (else into the saved draft, DictationJobs).
+        .onAppear {
+            files.onImageRemoved = { n in draftBox.text = ImageRefRules.dropRef(draftBox.text, n) }
+            DictationJobs.shared.show(taskId) { said in draft = LiveSpeech.join(draft, said) }
+            VoiceRecorder.shared.show(taskId)
+        }
+        // Back in front (from the background or another app): the poll may have stopped or hung on the old network,
+        // so it starts again and the chat loads at once (#1322).
+        .onChange(of: phase) { _, p in
+            guard p == .active else { return }
+            startPoll()
+            Task { @MainActor in await load() }
+        }
+        // The phone changed networks: load the chat at once and again while the new path forms (MeshNet.changed).
+        .onReceive(NotificationCenter.default.publisher(for: MeshNet.changed)) { _ in
+            startPoll()
+            Task { @MainActor in
+                for wait in [0.3, 1, 1.5, 2, 3] {
+                    try? await Task.sleep(for: .seconds(wait))
+                    await load()
+                    if error == nil { return }
+                }
+            }
+        }
+        // Shared into this task ("Share to…", SharePicker.swift): the files attached, the text in the box, ready for my message.
+        .onChange(of: store.sharedInto, initial: true) { _, s in takeShared(s) }
+    }
+
+    private func loadLimitOffers() async {
+        switchingProvider = nil
+        guard let t = task, t.pending == "limit", t.status == "input", t.incognito != true, t.limitLogin != true, own, let api = store.api else {
+            limitOffers = []
+            return
+        }
+        let away = t.place != nil && t.place != "mac"
+        if let offers = try? await api.limitOffers(for: t.provider, away: away), !Task.isCancelled { limitOffers = offers }
+    }
+
+    @ViewBuilder
+    private var chatBody: some View {
         // The height the screen gives (below the navigation bar, above the keyboard), never what the content asks for:
         // measured on the whole screen with onGeometryChange (ChatLayout), not with a GeometryReader around it, which
         // built the whole chat again on every height change (each frame while the keyboard moves).
@@ -539,7 +683,11 @@ struct TaskChat: View {
                         // The agent's text while it writes (the push stream's `delta`): where its message will be. Only the
                         // bubble observes it; it follows the text to the end while the person is at the newest part.
                         StreamingBubble(live: model.live) {
-                            if layout.atNewest(card: !dockIds.isEmpty) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            // iOS 18: the bottom anchor for size changes (ChatFollow) already keeps the end in view while the
+                            // person is at it; a scroll on each growth of the text was one more layout per update.
+                            if #unavailable(iOS 18) {
+                                if layout.atNewest(card: !dockIds.isEmpty) { proxy.scrollTo("bottom", anchor: .bottom) }
+                            }
                         }
                         if isWorking && !hasPrioritizeNotice { workingLine }
                         if let t = task, t.pending == "limit", t.status == "input" { limitRow(login: t.limitLogin == true, noModel: t.limitNoModel == true, failed: t.limitFailed, removed: t.limitRemoved) }
@@ -557,7 +705,8 @@ struct TaskChat: View {
                             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { layout.dockHeight = $0 }
                             .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { layout.cardTop = $0; updateCardInSight() }
                                 .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(ChatFollow.content)).minY }) { y in
-                                    if let id = openCardId { cardPlace = .init(id: id, y: y) }
+                                    if let id = openCardId { layout.cardPlace = .init(id: id, y: y) }
+                                    syncCardPlace()
                                 }
                         } else if !dockIds.isEmpty {
                             dockContent
@@ -567,7 +716,8 @@ struct TaskChat: View {
                                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { layout.dockHeight = $0 }
                                 .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .scrollView).minY }) { layout.cardTop = $0; updateCardInSight() }
                                 .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named(ChatFollow.content)).minY }) { y in
-                                    if let id = openCardId { cardPlace = .init(id: id, y: y) }
+                                    if let id = openCardId { layout.cardPlace = .init(id: id, y: y) }
+                                    syncCardPlace()
                                 }
                         }
                         // Where the chat ends: whether the person is at the newest part (auto-scroll only then).
@@ -716,8 +866,12 @@ struct TaskChat: View {
         // drops its earlier pages before the first key.
         .onChange(of: focused, initial: true) { _, f in
             model.composing = f
+            TypingMeter.shared.focus(f)
             if f { trimEarlier() }
         }
+        // How many rows the chat shows while the person types (the typing meter's "rows ≤", Perf.swift).
+        .onChange(of: min(rows.count, pageLength), initial: true) { _, n in TypingMeter.shared.rows = n }
+        .onDisappear { if focused { TypingMeter.shared.focus(false) } }
         // The task's whole topic under the top bar (the bar itself has no room next to its buttons): one line, a tap
         // shows all of it.
         // iPad: files and pictures dragged in from another app (Files, Photos, Safari) attach to the reply, as a paste does.
@@ -817,6 +971,17 @@ struct TaskChat: View {
             // instead of sitting in a nested, folded "⋯" row.
             ToolbarItemGroup(placement: .secondaryAction) { menuItems }
         }
+    }
+
+    /// Sheets, alerts and background tasks attached to the chat view. Split into small chains so the Swift type checker
+    /// does not time out on busy CI runners.
+    private func withSheetsAndTasks<V: View>(_ content: V) -> some View {
+        withMoreSheets(withChatTasks(withInfoSheets(withPrimarySheets(content))))
+    }
+
+    @ViewBuilder
+    private func withPrimarySheets<V: View>(_ content: V) -> some View {
+        content
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .modifier(ChatDelete(task: $deleting, store: store) { _ in if visible { close() } })
@@ -843,6 +1008,11 @@ struct TaskChat: View {
                 Task { await runCommandAction("clear") }
             }
         } message: { Text(tr("Start a new conversation in this chat (its messages stay)")) }
+    }
+
+    @ViewBuilder
+    private func withInfoSheets<V: View>(_ content: V) -> some View {
+        content
         .sheet(isPresented: $showAccounts) { AccountSwitchView(login: task?.limitLogin == true, taskId: taskId) }
         .sheet(isPresented: $showResidentialIp) {
             NavigationStack {
@@ -856,6 +1026,11 @@ struct TaskChat: View {
             if let api = store.api { SetupChecklistSheet(api: api) }
         }
         .sheet(isPresented: $showLinearSheet) { LinearIssuesSheet(issues: linearIssues) }
+    }
+
+    @ViewBuilder
+    private func withChatTasks<V: View>(_ content: V) -> some View {
+        content
         .task(id: model.seen.task == nil && model.seen.bot?.isFixed == true && !model.seen.offline) {
             if model.seen.task == nil && !model.seen.offline { await model.loadIdleBot() }
         }
@@ -870,13 +1045,7 @@ struct TaskChat: View {
             if let list = try? await api.linearIssues(taskId), !Task.isCancelled { linearIssues = list }
         }
         .task(id: "\(taskId):\(task?.pending ?? ""):\(task?.status ?? ""):\(task?.provider ?? ""):\(task?.place ?? ""):\(own)") {
-            switchingProvider = nil
-            guard let t = task, t.pending == "limit", t.status == "input", t.incognito != true, t.limitLogin != true, own, let api = store.api else {
-                limitOffers = []
-                return
-            }
-            let away = t.place != nil && t.place != "mac"
-            if let offers = try? await api.limitOffers(for: t.provider, away: away), !Task.isCancelled { limitOffers = offers }
+            await loadLimitOffers()
         }
         #if DEBUG
         // Simulator shots: `-demoBotSheet 1` opens the Bot's page.
@@ -886,6 +1055,11 @@ struct TaskChat: View {
         // `-demoModels 1` opens the model picker (`-demoModelTab <provider>` on that provider's tab, `fav` on ♥).
         .task { if UserDefaults.standard.bool(forKey: "demoModels") { try? await Task.sleep(for: .seconds(3)); showModels = true } }
         #endif
+    }
+
+    @ViewBuilder
+    private func withMoreSheets<V: View>(_ content: V) -> some View {
+        content
         .sheet(item: $bugReport, onDismiss: { Task { await load() } }) { r in BugReportSheet(request: r).environmentObject(store) }
         .sheet(item: $exported) { f in ActivityView(items: [f.url]) }
         .sheet(isPresented: $showLinks) {
@@ -941,131 +1115,6 @@ struct TaskChat: View {
             }
             .presentationDetents([.medium, .large])
         }
-        // A card that asks for a written answer: the reply box is its field (its placeholder says so). No keyboard by
-        // itself: on a phone it would cover the dock and the options.
-        // Leaving the task stops the pending "Up next" (it would open another task later).
-        // A page the agent opens while this chat is open (`ui` open_artifact): beside the chat on two pages, as the
-        // desktop app opens its pane; on one page the "Open preview" row at the bottom offers it until it is opened
-        // (PreviewSeen, #1413).
-        .onChange(of: taskId, initial: true) { _, id in previewOpenedAt = PreviewSeen.seen(id) }
-        .onChange(of: task?.effectiveLocalBrowserPages.first?.at, initial: true) { _, at in
-            guard let t = task else { return }
-            let newest = at ?? 0
-            guard let seen = seenPreviewAt else { seenPreviewAt = newest; return }
-            guard newest > seen, let p = t.effectiveLocalBrowserPages.first else { return }
-            seenPreviewAt = newest
-            if let previewBeside { markPreviewSeen(p.at); previewBeside(p.url) }
-        }
-        .fullScreenCover(isPresented: $showPreviews) { PreviewsSheet(previews: task?.effectiveLocalBrowserPages ?? [], api: store.api, taskId: taskId, start: previewStart) }
-        // Links in the chat and on the cards: a path on the server opens its preview or says why it cannot (#1413).
-        // One action for the chat's life (ChatModel): a new one on each build changed every message's environment.
-        .environment(\.openURL, model.openURL { openLink($0) })
-        .alert(tr("This file is on the server; ask the agent to open it in the local browser."), isPresented: $serverFileNote) {
-            Button(tr("OK"), role: .cancel) {}
-        }
-        .fullScreenCover(isPresented: $showBrowser) { if let api = store.api { LiveBrowserView(api: api, url: nil, taskId: taskId) } }
-        .task { await load(); await store.loadPlaces(); if loaded, let t = task, store.isUnread(t) { await store.markSeen(t, unread: false) } }
-        #if DEBUG
-        // Screenshots: `-demoPreviews 1` opens the task's previews once they are in (`-demoPreviewPage <n>` one of them).
-        .task {
-            guard UserDefaults.standard.bool(forKey: "demoPreviews") else { return }
-            var tries = 0
-            while (task?.effectiveLocalBrowserPages ?? []).isEmpty, tries < 40 { try? await Task.sleep(for: .milliseconds(250)); tries += 1 }
-            if let p = task?.effectiveLocalBrowserPages, !p.isEmpty {
-                let n = Int(UserDefaults.standard.string(forKey: "demoPreviewPage") ?? "")
-                openPreview(n.flatMap { p.indices.contains($0) ? p[$0].url : nil })
-            }
-        }
-        #endif
-        .onAppear {
-            startPoll()
-            model.setLinks { openLink($0) }
-            #if DEBUG
-            // Simulator walkthroughs: `-demoDraft <text>` fills the reply box, `-demoAttach <paths>` attaches files, `-demoSend 1` sends it after 2 s, `-demoDictation recording` shows that state.
-            let d = UserDefaults.standard
-            if let t = d.string(forKey: "demoDraft") { draft = t }
-            // `-demoAttach "/path/a.png,/path/b.pdf"`: attaches these files (uploads them) as the paperclip would.
-            if let list = d.string(forKey: "demoAttach"), files.isEmpty { files.addFiles(list.split(separator: ",").map { URL(fileURLWithPath: String($0)) }, api: store.api) }
-            if let t = d.string(forKey: "demoType") { // types the text letter by letter with the keyboard open, then sends with `-demoSend 1`
-                focused = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    for c in t { draft.append(c); try? await Task.sleep(for: .milliseconds(90)) }
-                    if d.bool(forKey: "demoSend") { try? await Task.sleep(for: .seconds(0.6)); await sendDraft() }
-                }
-            } else if d.bool(forKey: "demoSend"), !Self.demoSent {
-                // Once per launch: the task that opens next ("Up next") must not send the same text.
-                Self.demoSent = true
-                Task { try? await Task.sleep(for: .seconds(2)); await sendDraft() }
-            }
-            if d.string(forKey: "demoDictation") == "recording" { dictation.state = .recording; dictation.level = 0.6 }
-            // `-demoVoice locked`: the recording state for screenshots (no microphone in the simulator).
-            if let v = d.string(forKey: "demoVoice") {
-                if v == "hint" { voice.showHint(for: 60) } else {
-                    voice.begin()
-                    voice.started = Date().addingTimeInterval(-7)
-                    for i in 0 ..< 120 {
-                        let x = Double(i)
-                        let a: Double = abs(sin(x * 0.37))
-                        let b: Double = 0.5 + 0.5 * abs(cos(x * 0.11))
-                        // Typed in steps: the one expression timed out the type checker on a busy CI runner.
-                        let level: Double = 0.15 + 0.7 * a * b
-                        voice.push(Float(level))
-                    }
-                    dictation.state = .recording
-                    dictation.level = 0.5
-                    switch v {
-                    case "cancel": voice.drag = CGSize(width: -70, height: 0)
-                    case "lock": voice.drag = CGSize(width: 0, height: -45)
-                    case "locked": voice.phase = .locked
-                    default: break
-                    }
-                }
-            }
-            if d.bool(forKey: "demoArchive"), !Self.demoArchived {
-                Self.demoArchived = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { archive() }
-            }
-            if let f = d.string(forKey: "demoDictateUI") {
-                Task {
-                    try? await Task.sleep(for: .seconds(1.5))
-                    try? await dictation.playDemo(f)
-                    if d.bool(forKey: "demoSendWhileLive") {
-                        Dictation.demoLog("demo send while live, box: \(draft)")
-                        await sendDraft()
-                    } else if let t = await dictation.finish(api: store.api) { draft = t }
-                }
-            }
-            #endif
-        }
-        // Leaving the chat never ends a recording (VoiceRecorder): it goes on, and the RecordingPill shows it.
-        .onDisappear { speaker.stop(); model.stopPoll(); DictationJobs.shared.hide(taskId); VoiceRecorder.shared.hide(taskId) }
-        // A dictated text that is ready goes into the box while it shows (else into the saved draft, DictationJobs).
-        .onAppear {
-            files.onImageRemoved = { n in draftBox.text = ImageRefRules.dropRef(draftBox.text, n) }
-            DictationJobs.shared.show(taskId) { said in draft = LiveSpeech.join(draft, said) }
-            VoiceRecorder.shared.show(taskId)
-        }
-        // Back in front (from the background or another app): the poll may have stopped or hung on the old network,
-        // so it starts again and the chat loads at once (#1322).
-        .onChange(of: phase) { _, p in
-            guard p == .active else { return }
-            startPoll()
-            Task { @MainActor in await load() }
-        }
-        // The phone changed networks: load the chat at once and again while the new path forms (MeshNet.changed).
-        .onReceive(NotificationCenter.default.publisher(for: MeshNet.changed)) { _ in
-            startPoll()
-            Task { @MainActor in
-                for wait in [0.3, 1, 1.5, 2, 3] {
-                    try? await Task.sleep(for: .seconds(wait))
-                    await load()
-                    if error == nil { return }
-                }
-            }
-        }
-        // Shared into this task ("Share to…", SharePicker.swift): the files attached, the text in the box, ready for my message.
-        .onChange(of: store.sharedInto, initial: true) { _, s in takeShared(s) }
     }
 
     private func takeShared(_ s: Store.SharedInto?) {
@@ -1320,6 +1369,16 @@ struct TaskChat: View {
         if cardInSight != v { cardInSight = v }
         let r = !dockIds.isEmpty && ChatScroll.readingCard(cardTop: layout.cardTop, sightLine: layout.sightLine)
         if readingCard != r { readingCard = r }
+        syncCardPlace()
+    }
+
+    /// The open card's place reaches ChatFollow (state) only while it acts on it: the person reads the card, scrolled up
+    /// from the end (ChatScroll.cardShift). Else it stays in ChatLayout: as state, every change above the card (the
+    /// agent's text growing while it writes) built the whole chat again. Going into state starts from nil, so the
+    /// first place gives no shift; leaving goes back to nil.
+    private func syncCardPlace() {
+        let next = readingCard && !atEnd ? layout.cardPlace : nil
+        if cardPlace != next { cardPlace = next }
     }
 
     /// The person reached or left the very bottom of the chat (ChatScroll.atBottom).
@@ -1327,6 +1386,7 @@ struct TaskChat: View {
         layout.atEnd = v
         guard atEnd != v else { return }
         atEnd = v
+        syncCardPlace()
         rowsAtLeave = v ? nil : rows.count
         seenAtLeave = v ? nil : events.count
         // Back at the newest part for a moment (not only passing through on a fling): the earlier pages go again.
@@ -1371,10 +1431,12 @@ struct TaskChat: View {
         // A new card is laid out first (its height decides where to go). Only a card that just opened shows from its
         // top: a tall card already open sent the chat back up to its top on every new row, the agent stopping or the
         // person's own send, far away from the bottom the person was reading (as on the web and Android).
+        // While the person types, without animation: an animated scroll runs on the main thread frame by frame.
+        let motion: Animation? = model.composing ? nil : .default
         if !new.dock.isEmpty, new.dock != old.dock {
-            DispatchQueue.main.async { withAnimation { scrollToNewest(proxy) }; settleAtEnd() }
+            DispatchQueue.main.async { withAnimation(motion) { scrollToNewest(proxy) }; settleAtEnd() }
         } else {
-            withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+            withAnimation(motion) { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 
@@ -2329,6 +2391,15 @@ struct TaskChat: View {
     #if DEBUG
     private static var demoArchived = false
     private static var demoSent = false
+    /// Demo wave for the recording screenshots. Outside the view body: inside it, the sums timed out the type checker on busy CI runners.
+    private static func demoVoiceLevels() -> [Float] {
+        (0 ..< 120).map { (i: Int) -> Float in
+            let x = Double(i)
+            let a: Double = abs(sin(x * 0.37))
+            let b: Double = 0.5 + 0.5 * abs(cos(x * 0.11))
+            return Float(0.15 + 0.7 * a * b)
+        }
+    }
     #endif
 
     /// Send now / Cancel on a queued reply. Cancel hides it at once; a failed call shows the error and the next load brings it back.
@@ -3432,8 +3503,15 @@ extension View {
         look = Look(value)
     }
 
+    /// When the last key came from the field (ChatModel holds a changed load back for a moment while keys come).
+    private(set) var lastKeyAt = Date.distantPast
+
     /// A key typed into the field (the field already shows it).
-    func typed(_ next: String) { set(next, fromField: true) }
+    func typed(_ next: String) {
+        lastKeyAt = Date()
+        TypingMeter.shared.key()
+        set(next, fromField: true)
+    }
 
     private func set(_ next: String, fromField: Bool) {
         guard next != value else { return }
