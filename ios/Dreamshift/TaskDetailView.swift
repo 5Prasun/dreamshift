@@ -855,6 +855,7 @@ struct TaskChat: View {
                         }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(NoScrollToTop())
                 .coordinateSpace(.named(ChatFollow.content))
                 // A wide screen (iPad, the chat full width): the chat keeps a readable line length in the middle.
                 .frame(maxWidth: Readable.width).frame(maxWidth: .infinity)
@@ -880,6 +881,17 @@ struct TaskChat: View {
                         .padding(.bottom, 10)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                }
+            }
+            // Scrolled up: the small ↓ at the right goes back to the end (the open card), like on web pages.
+            .overlay(alignment: .bottomTrailing) {
+                if ChatScroll.showsJumpDown(atEnd: atEnd, newCount: seenAtLeave.map { ChatScroll.newSince(events.dropFirst($0).map(\.kind), seen: 0) } ?? 0) {
+                    JumpDownButton {
+                        setAtEnd(true)
+                        withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .padding(.trailing, 14).padding(.bottom, 10)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
             .background(Palette.bg)
@@ -1043,6 +1055,17 @@ struct TaskChat: View {
                         .padding(.bottom, 10)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
+                }
+            }
+            // Scrolled up: the small ↓ at the right goes back to the end (the open card), like on web pages.
+            .overlay(alignment: .bottomTrailing) {
+                if ChatScroll.showsJumpDown(atEnd: atEnd, newCount: seenAtLeave.map { ChatScroll.newSince(events.dropFirst($0).map(\.kind), seen: 0) } ?? 0) {
+                    JumpDownButton {
+                        setAtEnd(true)
+                        lazyScrollRequest = ChatScrollRequest(kind: .bottom(animated: true))
+                    }
+                    .padding(.trailing, 14).padding(.bottom, 10)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
