@@ -144,10 +144,16 @@ struct ChatCellEnvironment {
 /// Wrapper view that re-injects `ChatCellEnvironment` at the root of every hosted cell and persistent card host.
 struct ChatCellRoot<Content: View>: View {
     let env: ChatCellEnvironment
+    /// A list row (not the card): never animates a change it gets from outside. A reused cell shows another row,
+    /// and a change of the chat's screen state (leaving the bottom, the card in sight) can come inside an animated
+    /// transaction; either way the row would slide to its new height while on screen and move the rows under the
+    /// finger. Rows in the list do not animate locally anyway (`animateLocally` is off there).
+    var still = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         content()
+            .transaction { if still { $0.animation = nil } }
             .frame(maxWidth: .infinity, alignment: .leading)
             .environmentObject(env.store)
             .environment(\.openURL, env.openURL)
@@ -156,6 +162,10 @@ struct ChatCellRoot<Content: View>: View {
             .environment(\.chatRowAnimatesLocally, env.animateLocally)
             .tint(Palette.ink)
             .fixedSize(horizontal: false, vertical: true)
+            // The list runs under the status bar and the top bar: a cell there would get the part of it under them
+            // as safe area and pad its row by it (up to the bars' height), so the row grew at the top of the screen
+            // and shrank step by step while it slid down, moving every row under the finger.
+            .ignoresSafeArea()
     }
 }
 
