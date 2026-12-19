@@ -414,13 +414,35 @@ final class ChatListLayout: UICollectionViewLayout {
     private(set) var geometry = ChatListGeometry<AnyHashable>()
     var anchorMode: ChatListAnchorMode<AnyHashable> = .follow
     private var capturedAnchor: ChatListCapturedAnchor<AnyHashable>?
-    private var cachedAttributes: [UICollectionViewLayoutAttributes] = []
     private var lastBoundsSize: CGSize = .zero
+
+    /// Caps synchronous preferred-attribute invalidations per layout pass so iOS 26's `_updateVisibleCellsNow:`
+    /// recursion guard cannot trap during a fast fling across many unmeasured rows.
+    private static let maxSyncSelfSizingPerPass = 2
+    private var layoutPassDepth = 0
+    private var syncSelfSizingCount = 0
+    private var pendingHeights: [Int: CGFloat] = [:]
+    private var pendingFlushScheduled = false
 
     /// Called whenever a cell reports a new self-sized height, so the controller updates its height cache.
     var onMeasured: ((AnyHashable, CGFloat) -> Void)?
 
+    func beginLayoutPass() {
+        layoutPassDepth += 1
+        if layoutPassDepth == 1 {
+            syncSelfSizingCount = 0
+        }
+    }
+
+    func endLayoutPass() {
+        layoutPassDepth = max(0, layoutPassDepth - 1)
+        if layoutPassDepth == 0, !pendingHeights.isEmpty {
+            schedulePendingFlush()
+        }
+    }
+
     func setItems(_ ids: [AnyHashable], heights: [CGFloat]) {
+        pendingHeights.removeAll()
         geometry.setItems(ids, heights: heights)
         invalidateLayout()
     }
@@ -452,16 +474,22 @@ final class ChatListLayout: UICollectionViewLayout {
 
     /// Visible + nearby index paths (plus `index`) that must be repositioned when an item's height changes.
     private func affectedIndexPaths(in cv: UICollectionView, changed index: Int, shortPadChanged: Bool) -> [IndexPath] {
-        var set = Set<IndexPath>(cv.indexPathsForVisibleItems)
+        let cvCount = cv.numberOfSections > 0 ? cv.numberOfItems(inSection: 0) : 0
+        let count = min(geometry.items.count, cvCount)
+        guard count > 0 else { return [] }
+        var set = Set<IndexPath>(cv.indexPathsForVisibleItems.filter { $0.section == 0 && $0.item >= 0 && $0.item < count })
         let expanded = cv.bounds.insetBy(dx: 0, dy: -max(cv.bounds.height, 400))
         let range = geometry.indices(in: expanded)
+        let upper = min(range.upperBound, count)
         let start = shortPadChanged ? range.lowerBound : max(range.lowerBound, index)
-        if start < range.upperBound {
-            for i in start ..< range.upperBound {
+        if start < upper {
+            for i in start ..< upper {
                 set.insert(IndexPath(item: i, section: 0))
             }
         }
-        set.insert(IndexPath(item: index, section: 0))
+        if index >= 0 && index < count {
+            set.insert(IndexPath(item: index, section: 0))
+        }
         return Array(set)
     }
 
@@ -473,7 +501,8 @@ final class ChatListLayout: UICollectionViewLayout {
         let oldShortPad = geometry.shortPad
         let adj = geometry.updateHeight(at: index, to: height, mode: anchorMode, currentOffsetY: cv.contentOffset.y)
         let ctx = UICollectionViewLayoutInvalidationContext()
-        ctx.invalidateItems(at: affectedIndexPaths(in: cv, changed: index, shortPadChanged: abs(geometry.shortPad - oldShortPad) > 0.5))
+        let affected = affectedIndexPaths(in: cv, changed: index, shortPadChanged: abs(geometry.shortPad - oldShortPad) > 0.5)
+        if !affected.isEmpty { ctx.invalidateItems(at: affected) }
         ctx.contentSizeAdjustment = CGSize(width: 0, height: adj.contentSizeDelta)
         ctx.contentOffsetAdjustment = CGPoint(x: 0, y: adj.offsetDelta)
         invalidateLayout(with: ctx)
@@ -486,15 +515,6 @@ final class ChatListLayout: UICollectionViewLayout {
             geometry.boundsHeight = cv.bounds.height
             lastBoundsSize = cv.bounds.size
         }
-        let count = geometry.items.count
-        var attrs: [UICollectionViewLayoutAttributes] = []
-        attrs.reserveCapacity(count)
-        for i in 0 ..< count {
-            let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
-            a.frame = geometry.frame(at: i)
-            attrs.append(a)
-        }
-        cachedAttributes = attrs
     }
 
     override var collectionViewContentSize: CGSize {
@@ -503,13 +523,22 @@ final class ChatListLayout: UICollectionViewLayout {
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         let range = geometry.indices(in: rect)
-        guard !range.isEmpty, range.upperBound <= cachedAttributes.count else { return [] }
-        return Array(cachedAttributes[range])
+        guard !range.isEmpty else { return [] }
+        var out: [UICollectionViewLayoutAttributes] = []
+        out.reserveCapacity(range.count)
+        for i in range {
+            let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+            a.frame = geometry.frame(at: i)
+            out.append(a)
+        }
+        return out
     }
 
     override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard indexPath.section == 0, indexPath.item >= 0, indexPath.item < cachedAttributes.count else { return nil }
-        return cachedAttributes[indexPath.item]
+        guard indexPath.section == 0, indexPath.item >= 0, indexPath.item < geometry.items.count else { return nil }
+        let a = UICollectionViewLayoutAttributes(forCellWith: indexPath)
+        a.frame = geometry.frame(at: indexPath.item)
+        return a
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
@@ -521,7 +550,63 @@ final class ChatListLayout: UICollectionViewLayout {
         forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
         withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
     ) -> Bool {
-        abs(preferredAttributes.size.height - originalAttributes.size.height) > 0.5
+        let i = preferredAttributes.indexPath.item
+        guard preferredAttributes.indexPath.section == 0, i >= 0, i < geometry.heights.count else { return false }
+        let newHeight = max(0, preferredAttributes.size.height)
+        guard abs(newHeight - geometry.height(at: i)) > 0.5 else { return false }
+        if syncSelfSizingCount >= Self.maxSyncSelfSizingPerPass {
+            pendingHeights[i] = newHeight
+            schedulePendingFlush()
+            return false
+        }
+        syncSelfSizingCount += 1
+        return true
+    }
+
+    private func schedulePendingFlush() {
+        guard !pendingFlushScheduled else { return }
+        pendingFlushScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.flushPendingHeights()
+        }
+    }
+
+    /// Applies any self-sized heights deferred during a high-velocity fling in one batched layout invalidation.
+    func flushPendingHeights() {
+        pendingFlushScheduled = false
+        guard !pendingHeights.isEmpty, let cv = collectionView else {
+            pendingHeights.removeAll()
+            return
+        }
+        let batch = pendingHeights
+        pendingHeights.removeAll()
+
+        let oldShortPad = geometry.shortPad
+        let baseOffsetY = cv.contentOffset.y
+        var totalSizeDelta: CGFloat = 0
+        var totalOffsetDelta: CGFloat = 0
+        var minChanged = Int.max
+
+        for i in batch.keys.sorted() {
+            guard i >= 0, i < geometry.heights.count, let h = batch[i] else { continue }
+            guard abs(h - geometry.height(at: i)) > 0.5 else { continue }
+            let adj = geometry.updateHeight(at: i, to: h, mode: anchorMode, currentOffsetY: baseOffsetY + totalOffsetDelta)
+            totalSizeDelta += adj.contentSizeDelta
+            totalOffsetDelta += adj.offsetDelta
+            minChanged = min(minChanged, i)
+            onMeasured?(geometry.items[i], h)
+        }
+        guard minChanged != Int.max else { return }
+        let ctx = UICollectionViewLayoutInvalidationContext()
+        let affected = affectedIndexPaths(
+            in: cv,
+            changed: minChanged,
+            shortPadChanged: abs(geometry.shortPad - oldShortPad) > 0.5
+        )
+        if !affected.isEmpty { ctx.invalidateItems(at: affected) }
+        ctx.contentSizeAdjustment = CGSize(width: 0, height: totalSizeDelta)
+        ctx.contentOffsetAdjustment = CGPoint(x: 0, y: totalOffsetDelta)
+        invalidateLayout(with: ctx)
     }
 
     override func invalidationContext(
@@ -539,7 +624,8 @@ final class ChatListLayout: UICollectionViewLayout {
         let newHeight = max(0, preferredAttributes.size.height)
         let adj = geometry.updateHeight(at: i, to: newHeight, mode: anchorMode, currentOffsetY: cv.contentOffset.y)
         onMeasured?(geometry.items[i], newHeight)
-        ctx.invalidateItems(at: affectedIndexPaths(in: cv, changed: i, shortPadChanged: abs(geometry.shortPad - oldShortPad) > 0.5))
+        let affected = affectedIndexPaths(in: cv, changed: i, shortPadChanged: abs(geometry.shortPad - oldShortPad) > 0.5)
+        if !affected.isEmpty { ctx.invalidateItems(at: affected) }
         ctx.contentSizeAdjustment = CGSize(width: 0, height: adj.contentSizeDelta)
         ctx.contentOffsetAdjustment = CGPoint(x: 0, y: adj.offsetDelta)
         return ctx
