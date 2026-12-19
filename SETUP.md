@@ -23,6 +23,7 @@ Rules while you work:
 - [6b1. Android app (optional)](#6b1-android-app-optional)
 - [6b2. Windows desktop app (optional)](#6b2-windows-desktop-app-optional)
 - [6b3. Linux desktop app (optional)](#6b3-linux-desktop-app-optional)
+- [6b4. macOS app from the download (optional)](#6b4-macos-app-from-the-download-optional)
 - [6c. Keep awake (on by default)](#6c-keep-awake-on-by-default)
 - [7. First start](#7-first-start)
 - [8. Hand over](#8-hand-over)
@@ -35,6 +36,7 @@ Rules while you work:
   - [Optional server scripts](#optional-server-scripts)
   - [Browser exits](#browser-exits)
   - [Backups and restore](#backups-and-restore)
+  - [Local speech to text on an existing server](#local-speech-to-text-on-an-existing-server)
   - [More keys in /etc/taskdesk/env (optional)](#more-keys-in-etctaskdeskenv-optional)
 
 ## 1. What the Mac needs
