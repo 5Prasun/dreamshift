@@ -8466,6 +8466,7 @@ export function App() {
       jump={settingJump}
       beside={besideSettings}
       onBeside={task && !creating && !phone ? toggleSettingsBeside : undefined}
+      serverHint={!server && servers.available && !servers.list.some((s) => !s.current) ? { onAdd: servers.add } : null}
     >
       {settingsPane}
     </Settings>
