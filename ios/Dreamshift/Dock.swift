@@ -646,8 +646,16 @@ struct ApprovalButton: View {
             .onChange(of: approval.expired) { _, now in if now != nil { showing = false } }
     }
 
+    private func isToday(_ ms: Double) -> Bool {
+        Calendar.current.isDateInToday(Date(timeIntervalSince1970: ms / 1000))
+    }
+
+    /// "09:00" today, else with its day ("tomorrow 09:00", "Wed 17 Dec 09:00"): a request may stay valid for days, and
+    /// "Valid until 09:00" for tomorrow morning read as already over (web/approval.ts clock). In the app's language.
     private func clock(_ ms: Double) -> String {
-        Date(timeIntervalSince1970: ms / 1000).formatted(date: .omitted, time: .shortened)
+        let d = Date(timeIntervalSince1970: ms / 1000)
+        guard Calendar.current.isDateInToday(d) else { return RemindTime.text(ms) }
+        return d.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(L10n.shared.locale))
     }
 
     @ViewBuilder private func content(gone: Bool) -> some View {
@@ -667,10 +675,17 @@ struct ApprovalButton: View {
             .buttonStyle(InkButtonStyle())
             .disabled(!open || gone || URL(string: approval.url) == nil)
             if gone {
-                Text(tr("The request expired at {time}. Pick New request below for a fresh one.", ["time": clock(approval.expires ?? approval.expired ?? 0)]))
+                let at = approval.expires ?? approval.expired ?? 0
+                let msg = isToday(at)
+                    ? tr("The request expired at {time}. Pick New request below for a fresh one.", ["time": clock(at)])
+                    : tr("The request expired ({when}). Pick New request below for a fresh one.", ["when": clock(at)])
+                Text(msg)
                     .font(.caption.weight(.medium)).foregroundStyle(Palette.warn)
             } else {
-                Text((approval.expires.map { tr("Valid until {time}.", ["time": clock($0)]) + " " } ?? "") + (approval.check != nil ? tr("This card closes by itself once you approved.") : tr("Tap Approved below when you are done.")))
+                let until = approval.expires.map { at in
+                    (isToday(at) ? tr("Valid until {time}.", ["time": clock(at)]) : tr("Valid until {when}.", ["when": clock(at)])) + " "
+                } ?? ""
+                Text(until + (approval.check != nil ? tr("This card closes by itself once you approved.") : tr("Tap Approved below when you are done.")))
                     .font(.caption).foregroundStyle(Palette.inkMuted)
             }
         }
