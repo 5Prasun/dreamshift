@@ -167,7 +167,7 @@ export function toEvent(r: RawEvent, source: string, account: string, tz: string
     if (!Number.isFinite(start)) return null;
     if (!Number.isFinite(end) || end < start) end = start;
   }
-  const loc = typeof r.location === "string" ? r.location.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  const loc = typeof r.location === "string" ? clip(r.location.replace(/\s+/g, " ").trim(), 300) : "";
   const join = joinLink(r);
   return {
     id: `${source}:${r.id}`,
