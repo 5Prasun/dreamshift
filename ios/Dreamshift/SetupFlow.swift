@@ -528,13 +528,15 @@ struct SetupDataFlow: View {
                     .overlay(alignment: .topTrailing) {
                         Dot(tone: .ok, size: .sm).offset(x: 2, y: -2)
                     }
+                    // Two lines like the other nodes: on one line "Your server" was cut off on an iPhone ("Your s…").
                     Text(tr("Your server"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
                         .minimumScaleFactor(0.8)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 9)
                 .background(Palette.surfaceHover, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
@@ -591,9 +593,16 @@ struct SetupDataFlow: View {
                 .frame(maxHeight: .infinity)
             }
             .frame(height: 8)
-            HStack(spacing: 3) {
+            // The lock above the label. A one-word label stays on one line and shrinks a little when needed (two lines
+            // broke it inside the word: "encrypt-ed"); a longer one wraps between its words ("prompts / uniquement").
+            // Beside the lock on one line it was cut ("verschlüs…", "prompts uniquem…").
+            VStack(spacing: 2) {
                 if locked { Image(systemName: "lock.fill").iconSize(.small) }
-                Text(label).font(.caption2).lineLimit(1).minimumScaleFactor(0.75)
+                Text(label)
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(label.contains(" ") ? 2 : 1)
+                    .minimumScaleFactor(0.6)
             }
             .foregroundStyle(Palette.inkFaint)
         }
