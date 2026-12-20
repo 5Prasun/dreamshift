@@ -100,6 +100,17 @@ export function serverUpdate(): ServerUpdate {
   return s;
 }
 
+/**
+ * What the service tells every open app right before it stops (server mode, SIGTERM in index.ts; the web and desktop
+ * app over the live socket, the phones not yet: they show their grey "Offline · view only"): while it is away the apps show "Updating your server…" (the updater runs: its
+ * state is `updating`, the install restarts the service) or "Dreamshift is restarting…" instead of an error, for a few
+ * minutes at most (web/restartnotice.ts).
+ */
+export type RestartNotice = { type: 'server-restart'; update: boolean };
+export function restartNotice(s: ServerUpdate = serverUpdate()): RestartNotice {
+  return { type: 'server-restart', update: s.state === 'updating' };
+}
+
 export type UpdateRequest = { now?: boolean; channel?: Channel; auto?: boolean };
 
 /** Checks a request body; returns the request or an error text. */
