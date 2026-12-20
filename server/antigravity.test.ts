@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { until } from './testuntil.ts';
-import { Acp, BRIDGE, acpErrorMessage, unwrapJsonError, Updates, agySupportsSteer, isAcpSteerBusy, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, type AcpPromptResult, type ToolEv } from './antigravity.ts';
+import { Acp, BRIDGE, acpErrorMessage, unwrapJsonError, Updates, agySupportsSteer, isAcpSteerBusy, isAcpSteerDeclined, allowPermission, guardedPermission, isReadOnlyPermission, permissionCall, readOnlyPermission, rejectPermission, bridgeServer, parseAgyWarning, parseModels, parseUsage, toolEvent, stoppedLastTurn, isPiPrelude, type AcpPromptResult, type ToolEv } from './antigravity.ts';
 
 test('parseModels reads the id and label lines of agy models', () => {
   const out = 'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n';
@@ -83,6 +83,15 @@ test('toolEvent maps shell, edits, the plan and MCP tools; the taskdesk tools ar
 
   assert.equal(toolEvent({ name: 'mcp_taskdesk_ask_user', status: 'in_progress', rawInput: { question: '?' } }), null);
   assert.equal(toolEvent({ name: 'mcp_linear_list_issues', status: 'in_progress', rawInput: { query: 'x' } })?.name, 'mcp__linear__list_issues');
+});
+
+test('toolEvent reads an MCP tool from the title of Gemini CLI and Qwen Code', () => {
+  const qwen = toolEvent({ toolCallId: 'q', kind: 'other', status: 'completed', title: 'report_done (taskdesk MCP Server): {"summary":"PONG"}', rawInput: { summary: 'PONG' } });
+  assert.equal(qwen?.name, 'mcp__taskdesk__report_done');
+  assert.ok(!qwen?.summary.includes('MCP Server'), qwen?.summary);
+  assert.equal(toolEvent({ kind: 'other', status: 'in_progress', title: 'list_issues (linear MCP Server)', rawInput: { query: 'x' } })?.name, 'mcp__linear__list_issues');
+  // A plain title stays the row's name.
+  assert.equal(toolEvent({ kind: 'other', status: 'in_progress', title: 'Fetching https://example.com (server)', rawInput: {} })?.name, 'Fetching https://example.com (server)');
 });
 
 test('toolEvent: Grok Build todo_write is left to the plan, search_tool is short, use_tool reads the MCP tool', () => {
@@ -657,4 +666,32 @@ test('acpErrorMessage reads the message out of an API error passed on as JSON (G
   assert.equal(unwrapJsonError('Rate limited'), 'Rate limited');
   assert.equal(unwrapJsonError('{"error": {"code": 403, "mess'), '{"error": {"code": 403, "mess');
   assert.equal(unwrapJsonError('{"error":{"code":500}}'), '{"error":{"code":500}}');
+});
+
+test('stoppedLastTurn: the turn before the current message ended with Stop', () => {
+  const u = { kind: 'user' };
+  const a = { kind: 'assistant' };
+  const stop = { kind: 'activity', act: 'stop' };
+  assert.equal(stoppedLastTurn([u, a, stop, u]), true);
+  assert.equal(stoppedLastTurn([u, a, stop, u, u]), true);
+  assert.equal(stoppedLastTurn([u, a, u]), false);
+  // A stop two turns back no longer counts.
+  assert.equal(stoppedLastTurn([u, stop, u, a, u]), false);
+  assert.equal(stoppedLastTurn([u]), false);
+  assert.equal(stoppedLastTurn([]), false);
+});
+
+test("pi-acp's start banner is no part of the answer", () => {
+  assert.equal(isPiPrelude('pi v1.8.0\n---\n\n---\nNew version available: v1.10.0 (installed v1.8.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n'), true);
+  assert.equal(isPiPrelude('pi v1.8.0\n---\n\n## Context\n- /w/AGENTS.md\n'), true);
+  assert.equal(isPiPrelude('New version available: v1.10.0 (installed v1.8.0). Run: `npm i -g @earendil-works/pi-coding-agent`\n'), true);
+  assert.equal(isPiPrelude('PONG'), false);
+  assert.equal(isPiPrelude('pi v1.8.0 is installed.'), false);
+  const said: string[] = [];
+  const u = new Updates({ text: (t) => said.push(t), tool: () => {}, context: () => {} });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'pi v1.8.0\n---\n\n' } });
+  u.on({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PONG' } });
+  u.flush();
+  assert.deepEqual(said, ['PONG']);
+  assert.ok(!said.join('').includes('pi v1.8.0'), said.join(''));
 });
